@@ -9,7 +9,7 @@ class Canvas(QWidget):
     def __init__(self):
         super().__init__()
         self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
-        self.tool='畫筆'; self.color=QColor('red'); self.width=4
+        self.tool='畫筆'; self.color=QColor('red'); self.pen_width=4
         self.setMinimumSize(480,300)
     def rect_image(self):
         if self.image.isNull(): return QRectF(self.rect())
@@ -47,7 +47,7 @@ class Canvas(QWidget):
         if self.tool=='文字':
             label,ok=QInputDialog.getText(self,'文字標示','文字')
             if not ok or not label:return
-        self.active=(self.tool,[a,a],QColor(self.color),self.width,label)
+        self.active=(self.tool,[a,a],QColor(self.color),self.pen_width,label)
     def mouseMoveEvent(self,e):
         if self.active:
             pts=self.active[1]
@@ -66,12 +66,12 @@ class Studio(QMainWindow):
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
         self.canvas=Canvas();self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setMaximumHeight(80)
-        self.slider=QSlider(Qt.Horizontal);self.slider.sliderMoved.connect(self.seek);self.player.durationChanged.connect(self.slider.setMaximum);self.player.positionChanged.connect(self.position)
+        self.slider=QSlider(Qt.Horizontal);self.slider.sliderMoved.connect(self.seek);self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)));self.player.positionChanged.connect(self.position)
         w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w);bar=QHBoxLayout();v.addLayout(bar)
         def btn(row,title,fn):
             b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b)
         btn(bar,'開啟影片',self.open);tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
-        btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'width',n));bar.addWidget(size)
+        btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
         v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
         btn(controls,'上一格（近似）',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格（近似）',lambda:self.step(1));btn(controls,'歷史紀錄',self.history)
