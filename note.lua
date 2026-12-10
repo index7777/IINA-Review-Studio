@@ -8,12 +8,40 @@ local function tc(t)
  local n=math.floor(math.max(0,t)*1000+0.5)
  return string.format('%02d:%02d:%02d.%03d',math.floor(n/3600000),math.floor(n/60000)%60,math.floor(n/1000)%60,n%1000)
 end
-mp.add_periodic_timer(0.03,function()
+local filename_visible=true
+local loaded=false
+local last_data=nil
+local function clear()
+ overlay:remove()
+ last_data=nil
+end
+local function refresh()
+ if not loaded then return end
  local t=mp.get_property_number('time-pos')
- if not t or not visible then overlay:remove();return end
- overlay.res_x=1280;overlay.res_y=720;overlay.data='{\\an7\\pos(24,24)\\fs28\\bord3}'..tc(t);overlay:update()
-end)
-mp.add_forced_key_binding('T','review-clock',function() visible=not visible end)
+ local name=mp.get_property('filename')
+ if not t or not name or (not visible and not filename_visible) then
+  if last_data then clear() end
+  return
+ end
+ local lines={}
+ if filename_visible then
+  -- Escape untrusted filename for ASS rendering.
+  name=name:gsub('[\r\n]',' '):gsub('\\','\\'..'\239\187\191'):gsub('{','\\{'):gsub('}','\\}')
+  lines[#lines+1]=name
+ end
+ if visible then lines[#lines+1]=tc(t) end
+ local data='{\\an7\\pos(24,24)\\fs28\\bord3}'..table.concat(lines,'\\N')
+ if data==last_data then return end
+ overlay.res_x=1280;overlay.res_y=720;overlay.data=data;overlay:update()
+ last_data=data
+end
+mp.register_event('start-file',function() loaded=false;clear() end)
+mp.register_event('end-file',function() loaded=false;clear() end)
+mp.register_event('file-loaded',function() loaded=true;clear();refresh() end)
+mp.observe_property('filename','string',function() refresh() end)
+mp.add_periodic_timer(0.03,refresh)
+mp.add_forced_key_binding('T','review-clock',function() visible=not visible;refresh() end)
+mp.add_forced_key_binding('F','review-filename',function() filename_visible=not filename_visible;refresh() end)
 local function review()
  if busy then return end
  local p=mp.get_property('path');local t=mp.get_property_number('time-pos')
