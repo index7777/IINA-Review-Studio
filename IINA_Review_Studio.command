@@ -23,7 +23,11 @@ BACKUP="$ROOT/backup-$(date +%Y%m%d-%H%M%S)";mkdir -p "$BACKUP"
 defaults export com.colliderli.iina "$BACKUP/iina.plist" || true
 if [[ -f "$CONF/scripts/note.lua" ]]; then cp "$CONF/scripts/note.lua" "$BACKUP/"; fi
 install -m 755 "$HERE/Studio" "$ROOT/Studio"
+mkdir -p "$CONF/scripts"
 cp "$HERE/note.lua" "$CONF/scripts/note.lua"
+cmp "$HERE/note.lua" "$CONF/scripts/note.lua"
+test -x "$ROOT/Studio"
+echo "已驗證腳本：$CONF/scripts/note.lua"
 defaults write com.colliderli.iina enableAdvancedSettings -bool true
 defaults write com.colliderli.iina useUserDefinedConfDir -bool true
 defaults write com.colliderli.iina userDefinedConfDir -string "$CONF"
