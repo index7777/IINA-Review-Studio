@@ -10,9 +10,9 @@ from unittest.mock import patch
 
 import av
 import numpy as np
-from PySide6.QtCore import Qt, QPointF, QSettings
+from PySide6.QtCore import Qt, QPointF, QPoint, QSettings
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QInputDialog
 from PySide6.QtTest import QTest
 from PySide6.QtMultimedia import QMediaPlayer
 
@@ -123,6 +123,69 @@ class StudioTests(unittest.TestCase):
     def test_timecode(self):
         self.assertEqual(Studio.tc(3723456), '01:02:03.456')
         self.assertEqual(Studio.tc(-1), '00:00:00.000')
+
+    def prepare_text_canvas(self):
+        canvas=self.window.canvas
+        canvas.image=QImage(900,600,QImage.Format_RGB32);canvas.image.fill(Qt.black)
+        canvas.tool='文字';canvas.pen_width=8
+        self.window.show();QTest.qWait(50)
+        return canvas
+
+    def text_click(self,canvas,x,y,text):
+        r=canvas.rect_image();pos=QPoint(round(r.x()+x*r.width()),round(r.y()+y*r.height()))
+        with patch.object(QInputDialog,'getMultiLineText',return_value=(text,True)):
+            QTest.mousePress(canvas,Qt.LeftButton,pos=pos)
+        # Modal text entry can swallow mouse release. Saving must already work.
+
+    def test_multiple_texts_saved_immediately_with_multiline(self):
+        canvas=self.prepare_text_canvas()
+        self.text_click(canvas,.1,.3,'調整光線\n保留陰影')
+        self.assertEqual(len(canvas.marks),1)
+        self.assertIsNone(canvas.active)
+        self.text_click(canvas,.6,.7,'修改招牌')
+        self.assertEqual(len(canvas.marks),2)
+        self.assertFalse(self.window.note.toPlainText())
+        self.window.save()
+        self.warning.assert_not_called()
+        image=QImage(str(next(self.window.folder.glob('*.png'))))
+        pixels=np.frombuffer(image.constBits(),dtype=np.uint8).reshape(image.height(),image.bytesPerLine())
+        # Both independently placed text blocks must be burned into the PNG.
+        rgb=pixels[:,:image.width()*4].reshape(image.height(),image.width(),4)[:,:,:3]
+        self.assertTrue(np.any(rgb[100:240,70:400]))
+        self.assertTrue(np.any(rgb[340:460,500:850]))
+        self.assertEqual(self.window.history_list.count(),1)
+
+    def test_text_drag_edit_cancel_and_undo_redo(self):
+        canvas=self.prepare_text_canvas()
+        self.text_click(canvas,.2,.4,'原本的文字')
+        QTest.mouseRelease(canvas,Qt.LeftButton)
+        original=QPointF(canvas.marks[0][1][0])
+        start=canvas.text_rect(canvas.marks[0],canvas.rect_image()).center().toPoint()
+        self.assertEqual(canvas.hit_text(QPointF(start)),0)
+        self.assertTrue(canvas.rect_image().contains(QPointF(start)))
+        self.assertEqual(canvas.tool,'文字')
+        end=start+QPoint(80,40)
+        with patch.object(QInputDialog,'getMultiLineText') as dialog:
+            QTest.mousePress(canvas,Qt.LeftButton,pos=start)
+            self.assertEqual(canvas.selected,0)
+            self.assertIsNotNone(canvas.drag_origin)
+            QTest.mouseMove(canvas,end)
+            QTest.mouseRelease(canvas,Qt.LeftButton,pos=end)
+            dialog.assert_not_called()
+        moved=QPointF(canvas.marks[0][1][0]);self.assertGreater(moved.x(),original.x())
+        self.window.undo();self.assertEqual(canvas.marks[0][1][0],original)
+        self.window.redo();self.assertEqual(canvas.marks[0][1][0],moved)
+        center=canvas.text_rect(canvas.marks[0],canvas.rect_image()).center().toPoint()
+        with patch.object(QInputDialog,'getMultiLineText',return_value=('改過的文字\n第二行',True)):
+            QTest.mouseDClick(canvas,Qt.LeftButton,pos=center)
+        self.assertEqual(len(canvas.marks),1)
+        self.assertEqual(canvas.marks[0][4],'改過的文字\n第二行')
+        self.window.undo();self.assertEqual(canvas.marks[0][4],'原本的文字')
+        self.window.redo();self.assertEqual(canvas.marks[0][4],'改過的文字\n第二行')
+        center=canvas.text_rect(canvas.marks[0],canvas.rect_image()).center().toPoint()
+        with patch.object(QInputDialog,'getMultiLineText',return_value=('取消修改',False)):
+            QTest.mouseDClick(canvas,Qt.LeftButton,pos=center)
+        self.assertEqual(canvas.marks[0][4],'改過的文字\n第二行')
 
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()

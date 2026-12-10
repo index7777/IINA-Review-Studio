@@ -3,7 +3,7 @@ from pathlib import Path
 import av
 from fractions import Fraction
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
-from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence
+from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 
@@ -11,6 +11,8 @@ class Canvas(QWidget):
     def __init__(self):
         super().__init__()
         self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
+        self.history=[];self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False
+        self.setToolTip('文字：點空白處新增；拖曳已有文字移動；雙擊文字重新編輯。可加入多段、多行文字。')
         self.tool='畫筆'; self.color=QColor('red'); self.pen_width=4
         self.setMinimumSize(480,300)
     def rect_image(self):
@@ -22,13 +24,38 @@ class Canvas(QWidget):
     def point(self,e):
         r=self.rect_image(); p=e.position()
         return QPointF(max(0,min(1,(p.x()-r.x())/r.width())),max(0,min(1,(p.y()-r.y())/r.height())))
+    def snapshot(self):
+        return [(k,[QPointF(v) for v in pts],QColor(c),w,t) for k,pts,c,w,t in self.marks]
+    def checkpoint(self):
+        self.history.append(self.snapshot());self.redo.clear()
+    def reset_selection(self):
+        self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False;self.active=None
+    def undo_action(self):
+        if not self.history and not self.marks:return
+        self.redo.append(self.snapshot());self.marks=self.history.pop() if self.history else self.marks[:-1];self.reset_selection();self.update()
+    def redo_action(self):
+        if not self.redo:return
+        self.history.append(self.snapshot());self.marks=self.redo.pop();self.reset_selection();self.update()
+    def text_font(self,width,r):
+        font=self.font();font.setPixelSize(max(1,round(max(12,width*5)*r.width()/900)));return font
+    def text_rect(self,mark,r):
+        _,pts,_,width,label=mark
+        a=QPointF(r.x()+pts[0].x()*r.width(),r.y()+pts[0].y()*r.height())
+        fm=QFontMetricsF(self.text_font(width,r));lines=label.split('\n')
+        return QRectF(a.x(),a.y()-fm.ascent(),max(fm.horizontalAdvance(line or ' ') for line in lines),fm.ascent()+fm.descent()+(len(lines)-1)*fm.lineSpacing())
+    def hit_text(self,pos):
+        r=self.rect_image()
+        for i in range(len(self.marks)-1,-1,-1):
+            if self.marks[i][0]=='文字' and self.text_rect(self.marks[i],r).adjusted(-5,-5,5,5).contains(pos):return i
+        return None
     def draw(self,p,r,marks):
         p.drawImage(r,self.image)
         for kind,pts,color,width,label in marks:
             ps=[QPointF(r.x()+v.x()*r.width(),r.y()+v.y()*r.height()) for v in pts]
             a,b=ps[0],ps[-1]; p.setPen(QPen(color,max(1,width*r.width()/900),Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
             if kind=='文字':
-                font=p.font();font.setPixelSize(max(12,int(width*5*r.width()/900)));p.setFont(font);p.drawText(a,label)
+                p.setFont(self.text_font(width,r));fm=QFontMetricsF(p.font())
+                for i,line in enumerate(label.split('\n')):p.drawText(QPointF(a.x(),a.y()+i*fm.lineSpacing()),line)
             elif kind=='圓圈': p.drawEllipse(QRectF(a,b).normalized())
             elif kind=='方框': p.drawRect(QRectF(a,b).normalized())
             elif kind=='箭頭':
@@ -39,25 +66,53 @@ class Canvas(QWidget):
     def paintEvent(self,e):
         p=QPainter(self);p.fillRect(self.rect(),Qt.black);p.setRenderHint(QPainter.Antialiasing)
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
+        if self.selected is not None and self.selected<len(self.marks):
+            p.setPen(QPen(QColor('#8db8ef'),1,Qt.DashLine));p.drawRect(self.text_rect(self.marks[self.selected],self.rect_image()).adjusted(-4,-4,4,4))
     def mousePressEvent(self,e):
+        if e.button()!=Qt.LeftButton:return
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
         self.window().player.pause();self.window().reviewing=True;self.window().position(round(self.window().frame_ms)); a=self.point(e)
         if self.tool=='橡皮擦':
-            if self.marks: self.redo.append(self.marks.pop());self.update()
+            if self.marks:self.checkpoint();self.marks.pop();self.reset_selection();self.update()
             return
+        self.reset_selection()
         label=''
         if self.tool=='文字':
-            label,ok=QInputDialog.getText(self,'文字標示','文字')
-            if not ok or not label:return
+            index=self.hit_text(e.position())
+            if index is not None:
+                self.selected=index;self.drag_origin=a;self.drag_points=[QPointF(v) for v in self.marks[index][1]];self.update();return
+            label,ok=QInputDialog.getMultiLineText(self,'圖片文字標註','輸入要顯示在圖片上的文字（可換行）')
+            if not ok or not label.strip():return
+            self.checkpoint();self.marks.append((self.tool,[a,a],QColor(self.color),self.pen_width,label));self.selected=len(self.marks)-1;self.update();return
         self.active=(self.tool,[a,a],QColor(self.color),self.pen_width,label)
+    def mouseDoubleClickEvent(self,e):
+        if e.button()!=Qt.LeftButton or self.tool!='文字':return
+        index=self.hit_text(e.position())
+        if index is None:return
+        self.drag_origin=None;self.drag_points=None
+        kind,pts,color,width,label=self.marks[index]
+        text,ok=QInputDialog.getMultiLineText(self,'編輯圖片文字','修改文字（可換行）',label)
+        if ok and text.strip() and text!=label:
+            self.checkpoint();self.marks[index]=(kind,pts,color,width,text)
+        self.selected=index;self.update()
     def mouseMoveEvent(self,e):
+        if self.drag_origin is not None and self.selected is not None:
+            delta=self.point(e)-self.drag_origin
+            if abs(delta.x())+abs(delta.y())<.0001:return
+            if not self.drag_changed:self.checkpoint();self.drag_changed=True
+            mark=self.marks[self.selected];origin=self.drag_points[0]
+            delta=QPointF(max(-origin.x(),min(1-origin.x(),delta.x())),max(-origin.y(),min(1-origin.y(),delta.y())))
+            self.marks[self.selected]=(mark[0],[v+delta for v in self.drag_points],mark[2],mark[3],mark[4]);self.update();return
         if self.active:
             pts=self.active[1]
             if self.tool=='畫筆':pts.append(self.point(e))
             else:pts[-1]=self.point(e)
             self.update()
     def mouseReleaseEvent(self,e):
-        if self.active:self.mouseMoveEvent(e);self.marks.append(self.active);self.active=None;self.redo.clear();self.update()
+        if e.button()!=Qt.LeftButton:return
+        if self.drag_origin is not None:
+            self.mouseMoveEvent(e);self.drag_origin=None;self.drag_points=None;return
+        if self.active:self.mouseMoveEvent(e);self.checkpoint();self.marks.append(self.active);self.active=None;self.update()
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
@@ -75,7 +130,7 @@ class Studio(QMainWindow):
         btn(bar,'開啟影片',self.open);tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
         btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
-        v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
+        v.addWidget(self.clock);v.addWidget(QLabel('圖片文字：選「文字」後點空白處新增，可拖曳位置、雙擊編輯；多段文字會一起存入 PNG。'));v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
         btn(controls,'上一格',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格',lambda:self.step(1));btn(controls,'開始審片',self.begin_review);btn(controls,'歷史紀錄',self.history)
         v.addWidget(QLabel('修改意見'));v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
         for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
@@ -192,10 +247,10 @@ class Studio(QMainWindow):
         c=QColorDialog.getColor(self.canvas.color,self)
         if c.isValid():self.canvas.color=c
     def undo(self):
-        if self.canvas.marks:self.canvas.redo.append(self.canvas.marks.pop());self.canvas.update()
+        self.canvas.undo_action()
     def redo(self):
-        if self.canvas.redo:self.canvas.marks.append(self.canvas.redo.pop());self.canvas.update()
-    def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.active=None;self.canvas.update()
+        self.canvas.redo_action()
+    def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.history.clear();self.canvas.reset_selection();self.canvas.update()
     def choose(self):
         p=QFileDialog.getExistingDirectory(self,'選擇專案資料夾',str(self.folder or Path.home()))
         if p:
