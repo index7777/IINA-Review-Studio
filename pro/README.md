@@ -6,6 +6,10 @@
 
 在 GitHub Actions 的 **Review Studio Pro** 成功執行頁下載 `ReviewStudioPro-macos-15` artifact，解壓外層 artifact 與內層 `ReviewStudioPro-mac-arm64.zip`，將 `ReviewStudioPro.app` 拖進「應用程式」。目前為本機 ad-hoc 簽署，尚未取得 Apple Developer ID 簽章或公證；若 macOS 阻擋首次開啟，請在「系統設定 → 隱私權與安全性」允許開啟已確認來源的程式。
 
+## Windows x64 安裝
+
+在 GitHub Actions 的 **Review Studio Pro** 成功執行頁下載 ReviewStudioPro-windows-latest artifact，解壓外層與內層 ReviewStudioPro-windows-x64.zip。保留完整 ReviewStudioPro 資料夾，執行其中的 ReviewStudioPro.exe，不需要安裝 Python、IINA 或 FFmpeg；請勿只複製 EXE，旁邊的 _internal 資料夾也必須保留。目前沒有 Windows 程式碼簽章。
+
 ## 使用
 
 1. 開啟 MOV 或其他支援影片。
@@ -24,6 +28,6 @@ QT_QPA_PLATFORM=offscreen python -m unittest discover -s pro/tests -v
 python pro/main.py
 ```
 
-CI 使用 Apple Silicon runner，驗證 MOV 前後逐幀、跨關鍵影格、邊界、審片時間碼凍結、PNG 標註輸出、中文多行意見與歷史解析，再打包 arm64 `.app`、驗證簽署並執行啟動測試，成功後才上傳 ZIP。測試使用合成 MOV，真實素材編碼、音畫同步、硬體加速和 macOS 實際滑鼠操作仍須實機驗收。Windows 打包留待後續處理。
+CI 使用 Apple Silicon runner，驗證 MOV 前後逐幀、跨關鍵影格、邊界、審片時間碼凍結、PNG 標註輸出、中文多行意見與歷史解析，再打包 arm64 `.app`、驗證簽署並執行啟動測試，成功後才上傳 ZIP。測試使用合成 MOV，真實素材編碼、音畫同步、硬體加速和 macOS 實際滑鼠操作仍須實機驗收。Windows runner 也會執行同一組功能測試，打包後驗證 EXE 啟動與影格轉換成功才上傳 Windows x64 ZIP。
 
 PyAV 固定於具有預編譯 wheel 的 14.2.0；14.4.0 在原先 runner 上回退至原始碼建置，因缺少 FFmpeg 開發函式庫而失敗。`--only-binary=:all:` 可讓不支援的環境立即報錯。
