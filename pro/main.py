@@ -1,5 +1,7 @@
 import sys, json, math, uuid
 from pathlib import Path
+import av
+from fractions import Fraction
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence
 from PySide6.QtWidgets import *
@@ -62,7 +64,7 @@ class Canvas(QWidget):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle('Review Studio Pro');self.resize(1100,800)
-        self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0
+        self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
         self.canvas=Canvas();self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setMaximumHeight(80)
@@ -74,7 +76,7 @@ class Studio(QMainWindow):
         btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
         v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
-        btn(controls,'上一格（近似）',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格（近似）',lambda:self.step(1));btn(controls,'歷史紀錄',self.history)
+        btn(controls,'上一格',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格',lambda:self.step(1));btn(controls,'歷史紀錄',self.history)
         v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
         for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
             s=QShortcut(QKeySequence(key),self);s.activated.connect(fn)
@@ -82,26 +84,64 @@ class Studio(QMainWindow):
     def open(self):
         p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
         if not p:return
-        self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play()
+        self.close_decoder();self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play()
     def frame(self,f):
-        if not f.isValid():return
+        if self.exact or not f.isValid():return
         im=f.toImage()
         if im.isNull():return
         self.canvas.image=im;self.frame_ms=f.startTime()/1000 if f.startTime()>=0 else self.player.position()
         if f.endTime()>f.startTime()>=0:self.fps=1000000/(f.endTime()-f.startTime())
         self.canvas.update();self.position(self.player.position())
     def position(self,n):
+        if self.exact:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
-        self.clock.setText((self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else ''))
+        if self.exact:n=round(self.frame_ms)
+        self.clock.setText((self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact else ''))
     @staticmethod
     def tc(n):
         n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
-    def seek(self,n):self.clear();self.player.setPosition(n)
+    def close_decoder(self):
+        if self.decoder:self.decoder.close()
+        self.decoder=None;self.iterator=None;self.pending=None
+    def seek(self,n):
+        self.close_decoder();self.exact=False;self.clear();self.player.setPosition(n)
     def step(self,d):
-        self.player.pause();self.seek(max(0,min(self.player.duration(),round(self.frame_ms+d*1000/(self.fps or 25)))))
+        if not self.source:return
+        self.player.pause()
+        try:
+            target=self.frame_ms
+            # Decode presentation-order frames from the start for correctness,
+            # including variable frame rate and B-frames. Slow on long clips.
+            self.close_decoder()
+            self.decoder=av.open(str(self.source))
+            stream=self.decoder.streams.video[0]
+            origin=stream.start_time or 0
+            previous=None;previous_index=None;chosen=None;index=None
+            for i,frame in enumerate(self.decoder.decode(stream)):
+                if frame.pts is None:continue
+                ms=float((frame.pts-origin)*stream.time_base)*1000
+                if d>0 and ms>target+0.5:
+                    chosen=frame;index=i;break
+                if d<0 and ms>=target-0.5:
+                    chosen=previous;index=previous_index;break
+                previous=frame;previous_index=i
+            if d<0 and chosen is None:chosen=previous;index=previous_index
+            if chosen is None:return
+            arr=chosen.to_ndarray(format='rgb24')
+            h,w,_=arr.shape
+            self.exact=True;self.clear()
+            self.canvas.image=QImage(arr.data,w,h,arr.strides[0],QImage.Format_RGB888).copy()
+            self.frame_ms=float((chosen.pts-origin)*stream.time_base)*1000
+            self.frame_index=index
+            self.canvas.update();self.position(round(self.frame_ms))
+        except Exception as e:QMessageBox.warning(self,'逐格解碼失敗',str(e))
+        finally:self.close_decoder()
+
     def toggle(self):
         if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
-        else:self.clear();self.player.play()
+        else:
+            if self.exact:self.player.setPosition(round(self.frame_ms));self.exact=False
+            self.clear();self.player.play()
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
         self.player.pause();self.note.setFocus()
