@@ -113,7 +113,7 @@ class Studio(QMainWindow):
         if self.exact or self.reviewing:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
         if self.exact:n=round(self.frame_ms)
-        self.clock.setText(('審片  |  ' if self.reviewing else '')+(self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact else ''))
+        self.clock.setText(('審片  |  ' if self.reviewing else '')+(self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact and self.frame_index is not None else ''))
     @staticmethod
     def tc(n):
         n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
@@ -130,22 +130,41 @@ class Studio(QMainWindow):
             cached=self.frame_cache.get((round(target,3),d))
             if cached is not None:
                 self.canvas.image,self.frame_ms,self.frame_index=cached;self.exact=True;self.clear();self.canvas.update();self.position(round(self.frame_ms));return
-            # Decode presentation-order frames from the start for correctness,
-            # including variable frame rate and B-frames. Slow on long clips.
+            # Seek to a preceding keyframe, then decode in presentation order.
+            # Fall back to decoding from the beginning when seeking is unsupported
+            # or the seek did not expose a preceding frame.
             self.close_decoder()
             self.decoder=av.open(str(self.source))
             stream=self.decoder.streams.video[0]
             origin=stream.start_time or 0
-            previous=None;previous_index=None;chosen=None;index=None
-            for i,frame in enumerate(self.decoder.decode(stream)):
-                if frame.pts is None:continue
-                ms=float((frame.pts-origin)*stream.time_base)*1000
-                if d>0 and ms>target+0.5:
-                    chosen=frame;index=i;break
-                if d<0 and ms>=target-0.5:
-                    chosen=previous;index=previous_index;break
-                previous=frame;previous_index=i
-            if d<0 and chosen is None:chosen=previous;index=previous_index
+            chosen=None;index=None
+            for use_seek in (True,False):
+                if use_seek:
+                    try:
+                        offset=origin+int(max(0,target-2000)/1000/float(stream.time_base))
+                        self.decoder.seek(offset,stream=stream,backward=True,any_frame=False)
+                    except Exception:
+                        continue
+                else:
+                    self.close_decoder()
+                    self.decoder=av.open(str(self.source))
+                    stream=self.decoder.streams.video[0]
+                    origin=stream.start_time or 0
+                previous=None;previous_index=None;chosen=None;index=None
+                for i,frame in enumerate(self.decoder.decode(stream)):
+                    if frame.pts is None:continue
+                    ms=float((frame.pts-origin)*stream.time_base)*1000
+                    if d>0 and ms>target+0.5:
+                        if not use_seek or previous is not None:
+                            chosen=frame;index=None if use_seek else i
+                        break
+                    if d<0 and ms>=target-0.5:
+                        chosen=previous;index=previous_index;break
+                    previous=frame;previous_index=None if use_seek else i
+                if chosen is not None:break
+                if not use_seek and d<0 and previous is not None:
+                    last_ms=float((previous.pts-origin)*stream.time_base)*1000
+                    if last_ms<target-0.5:chosen=previous;index=previous_index
             if chosen is None:return
             arr=chosen.to_ndarray(format='rgb24')
             h,w,_=arr.shape
