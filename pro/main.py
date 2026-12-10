@@ -77,9 +77,19 @@ class Studio(QMainWindow):
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
         v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
         btn(controls,'上一格',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格',lambda:self.step(1));btn(controls,'開始審片',self.begin_review);btn(controls,'歷史紀錄',self.history)
-        v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
+        v.addWidget(QLabel('修改意見'));v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
         for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
             s=QShortcut(QKeySequence(key),self.canvas);s.setContext(Qt.WidgetShortcut);s.activated.connect(fn)
+        self.setStyleSheet("""
+            QMainWindow, QWidget { background: #20242b; color: #e6e9ef; font-size: 13px; }
+            QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
+            QPushButton:hover { background: #46566b; }
+            QPushButton:pressed { background: #26374b; }
+            QPlainTextEdit, QComboBox, QSpinBox { background: #151a21; border: 1px solid #505b69; border-radius: 4px; padding: 5px; }
+            QSlider::groove:horizontal { height: 6px; background: #46505d; border-radius: 3px; }
+            QSlider::handle:horizontal { background: #8db8ef; width: 14px; margin: -5px 0; border-radius: 7px; }
+        """)
+        self.clock.setStyleSheet("font-family: monospace; font-size: 20px; font-weight: bold; padding: 6px;")
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
         p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
@@ -96,7 +106,7 @@ class Studio(QMainWindow):
         if self.exact or self.reviewing:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
         if self.exact:n=round(self.frame_ms)
-        self.clock.setText((self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact else ''))
+        self.clock.setText(('審片  |  ' if self.reviewing else '')+(self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact else ''))
     @staticmethod
     def tc(n):
         n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
@@ -146,7 +156,7 @@ class Studio(QMainWindow):
         if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
         else:
             if self.exact or self.reviewing:self.player.setPosition(round(self.frame_ms));self.exact=False
-            self.reviewing=False;self.clear();self.player.play()
+            self.reviewing=False;self.clear();self.player.play();self.canvas.setFocus();self.position(self.player.position())
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
         self.player.pause();self.reviewing=True;self.canvas.setFocus();self.position(round(self.frame_ms))
