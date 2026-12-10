@@ -80,6 +80,13 @@ class Studio(QMainWindow):
         v.addWidget(QLabel('修改意見'));v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
         for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
             s=QShortcut(QKeySequence(key),self.canvas);s.setContext(Qt.WidgetShortcut);s.activated.connect(fn)
+        self.history_dock=QDockWidget('修改紀錄',self)
+        self.history_list=QListWidget()
+        self.history_list.setWordWrap(True)
+        self.history_list.itemDoubleClicked.connect(self.jump_history)
+        self.history_dock.setWidget(self.history_list)
+        self.addDockWidget(Qt.RightDockWidgetArea,self.history_dock)
+        self.history_dock.hide()
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #20242b; color: #e6e9ef; font-size: 13px; }
             QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
@@ -94,7 +101,7 @@ class Studio(QMainWindow):
     def open(self):
         p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
         if not p:return
-        self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play();self.canvas.setFocus()
+        self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play();self.canvas.setFocus();self.refresh_history()
     def frame(self,f):
         if self.exact or self.reviewing or not f.isValid():return
         im=f.toImage()
@@ -173,6 +180,7 @@ class Studio(QMainWindow):
         if p:
             self.folder=Path(p);self.path.setText(p)
             if self.source:self.settings.setValue('folders/'+str(self.source),p)
+            self.refresh_history()
     def records(self):return self.folder/(self.source.stem+'_修改註解.txt')
     def save(self):
         if not self.source or self.canvas.image.isNull():return
@@ -182,26 +190,29 @@ class Studio(QMainWindow):
             if not self.canvas.export().save(str(self.folder/img)):raise IOError('PNG 儲存失敗')
             note=self.note.toPlainText() or '請參考畫面標示'
             with (self.folder/(self.source.stem+'_修改註解.txt')).open('a',encoding='utf8') as f:f.write(f'[{tc}] {note}\n圖片：{img}\n\n')
-            self.settings.setValue('folders/'+str(self.source),str(self.folder));self.clear();self.note.clear();QMessageBox.information(self,'完成','已儲存修改紀錄')
+            self.settings.setValue('folders/'+str(self.source),str(self.folder));self.clear();self.note.clear();self.refresh_history();QMessageBox.information(self,'完成','已儲存修改紀錄')
         except Exception as e:QMessageBox.warning(self,'儲存失敗（可能留下部分檔案）',str(e))
     def history(self):
-        if not self.source:return
+        self.history_dock.show()
+        self.refresh_history()
+    def refresh_history(self):
+        self.history_list.clear()
+        if not self.source or not self.folder:return
         try:
-            items=[]
             if not self.records().exists():return
-            for m in re.finditer(r'^\[([0-9]+:[0-9]+:[0-9]+\.[0-9]+)\] ([\s\S]*?)\n圖片：([^\n]+)
-            labels=[f"{i+1}. {x['time']} {x['note'][:60]}" for i,x in enumerate(items)]
-            s,ok=QInputDialog.getItem(self,'歷史紀錄','跳轉至',labels,0,False)
-            if ok:self.player.pause();self.seek(round(items[labels.index(s)]['seconds']*1000))
-        except Exception as e:QMessageBox.information(self,'歷史紀錄',str(e))
-if __name__=='__main__':
-    app=QApplication(sys.argv);w=Studio();w.show();sys.exit(app.exec())
-,self.records().read_text(encoding='utf8'),re.M):
-                t,note,img=m.groups();h,mi,s=map(float,t.split(':'));items.append(dict(time=t,note=note,image=img,seconds=h*3600+mi*60+s))
-            if not items:return
-            labels=[f"{i+1}. {x['time']} {x['note'][:60]}" for i,x in enumerate(items)]
-            s,ok=QInputDialog.getItem(self,'歷史紀錄','跳轉至',labels,0,False)
-            if ok:self.player.pause();self.seek(round(items[labels.index(s)]['seconds']*1000))
-        except Exception as e:QMessageBox.information(self,'歷史紀錄',str(e))
+            pattern=r'^\[([0-9]+:[0-9]+:[0-9]+\.[0-9]+)\] ([\s\S]*?)\n圖片：([^\n]+)' + chr(36)
+            for m in re.finditer(pattern,self.records().read_text(encoding='utf8'),re.M):
+                t,note,img=m.groups()
+                h,mi,s=map(float,t.split(':'))
+                item=QListWidgetItem(t+'  '+note[:100])
+                item.setToolTip(note)
+                item.setData(Qt.UserRole,round((h*3600+mi*60+s)*1000))
+                self.history_list.addItem(item)
+        except Exception as e:
+            self.history_list.addItem('讀取失敗：'+str(e))
+    def jump_history(self,item):
+        ms=item.data(Qt.UserRole)
+        if ms is not None:
+            self.player.pause();self.seek(ms);self.canvas.setFocus()
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show();sys.exit(app.exec())
