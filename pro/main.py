@@ -1,0 +1,138 @@
+import sys, json, math, uuid
+from pathlib import Path
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
+from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence
+from PySide6.QtWidgets import *
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
+
+class Canvas(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
+        self.tool='畫筆'; self.color=QColor('red'); self.width=4
+        self.setMinimumSize(480,300)
+    def rect_image(self):
+        if self.image.isNull(): return QRectF(self.rect())
+        s=min(self.width_px()/self.image.width(),self.height()/self.image.height())
+        w,h=self.image.width()*s,self.image.height()*s
+        return QRectF((self.width_px()-w)/2,(self.height()-h)/2,w,h)
+    def width_px(self): return QWidget.width(self)
+    def point(self,e):
+        r=self.rect_image(); p=e.position()
+        return QPointF(max(0,min(1,(p.x()-r.x())/r.width())),max(0,min(1,(p.y()-r.y())/r.height())))
+    def draw(self,p,r,marks):
+        p.drawImage(r,self.image)
+        for kind,pts,color,width,label in marks:
+            ps=[QPointF(r.x()+v.x()*r.width(),r.y()+v.y()*r.height()) for v in pts]
+            a,b=ps[0],ps[-1]; p.setPen(QPen(color,max(1,width*r.width()/900),Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+            if kind=='文字':
+                font=p.font();font.setPixelSize(max(12,int(width*5*r.width()/900)));p.setFont(font);p.drawText(a,label)
+            elif kind=='圓圈': p.drawEllipse(QRectF(a,b).normalized())
+            elif kind=='方框': p.drawRect(QRectF(a,b).normalized())
+            elif kind=='箭頭':
+                p.drawLine(a,b);angle=math.atan2(b.y()-a.y(),b.x()-a.x());l=max(12,width*4*r.width()/900)
+                for d in (-.55,.55): p.drawLine(b,QPointF(b.x()-l*math.cos(angle+d),b.y()-l*math.sin(angle+d)))
+            else:
+                for x,y in zip(ps,ps[1:]): p.drawLine(x,y)
+    def paintEvent(self,e):
+        p=QPainter(self);p.fillRect(self.rect(),Qt.black);p.setRenderHint(QPainter.Antialiasing)
+        if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
+    def mousePressEvent(self,e):
+        if self.image.isNull() or not self.rect_image().contains(e.position()): return
+        self.window().player.pause(); a=self.point(e)
+        if self.tool=='橡皮擦':
+            if self.marks: self.redo.append(self.marks.pop());self.update()
+            return
+        label=''
+        if self.tool=='文字':
+            label,ok=QInputDialog.getText(self,'文字標示','文字')
+            if not ok or not label:return
+        self.active=(self.tool,[a,a],QColor(self.color),self.width,label)
+    def mouseMoveEvent(self,e):
+        if self.active:
+            pts=self.active[1]
+            if self.tool=='畫筆':pts.append(self.point(e))
+            else:pts[-1]=self.point(e)
+            self.update()
+    def mouseReleaseEvent(self,e):
+        if self.active:self.mouseMoveEvent(e);self.marks.append(self.active);self.active=None;self.redo.clear();self.update()
+    def export(self):
+        out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
+
+class Studio(QMainWindow):
+    def __init__(self):
+        super().__init__();self.setWindowTitle('Review Studio Pro');self.resize(1100,800)
+        self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0
+        self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
+        self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
+        self.canvas=Canvas();self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setMaximumHeight(80)
+        self.slider=QSlider(Qt.Horizontal);self.slider.sliderMoved.connect(self.seek);self.player.durationChanged.connect(self.slider.setMaximum);self.player.positionChanged.connect(self.position)
+        w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w);bar=QHBoxLayout();v.addLayout(bar)
+        def btn(row,title,fn):
+            b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b)
+        btn(bar,'開啟影片',self.open);tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
+        btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'width',n));bar.addWidget(size)
+        btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
+        v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
+        btn(controls,'上一格（近似）',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格（近似）',lambda:self.step(1));btn(controls,'歷史紀錄',self.history)
+        v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
+        for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.player.pause)]:
+            s=QShortcut(QKeySequence(key),self);s.activated.connect(fn)
+        self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
+    def open(self):
+        p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
+        if not p:return
+        self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play()
+    def frame(self,f):
+        if not f.isValid():return
+        im=f.toImage()
+        if im.isNull():return
+        self.canvas.image=im;self.frame_ms=f.startTime()/1000 if f.startTime()>=0 else self.player.position()
+        if f.endTime()>f.startTime()>=0:self.fps=1000000/(f.endTime()-f.startTime())
+        self.canvas.update();self.position(self.player.position())
+    def position(self,n):
+        if not self.slider.isSliderDown():self.slider.setValue(n)
+        self.clock.setText((self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else ''))
+    @staticmethod
+    def tc(n):
+        n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
+    def seek(self,n):self.clear();self.player.setPosition(n)
+    def step(self,d):
+        self.player.pause();self.seek(max(0,min(self.player.duration(),round(self.frame_ms+d*1000/(self.fps or 25)))))
+    def toggle(self):
+        if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
+        else:self.clear();self.player.play()
+    def color(self):
+        c=QColorDialog.getColor(self.canvas.color,self)
+        if c.isValid():self.canvas.color=c
+    def undo(self):
+        if self.canvas.marks:self.canvas.redo.append(self.canvas.marks.pop());self.canvas.update()
+    def redo(self):
+        if self.canvas.redo:self.canvas.marks.append(self.canvas.redo.pop());self.canvas.update()
+    def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.update()
+    def choose(self):
+        p=QFileDialog.getExistingDirectory(self,'選擇專案資料夾',str(self.folder or Path.home()))
+        if p:self.folder=Path(p);self.path.setText(p)
+    def records(self):return self.folder/(self.source.stem+'_審片紀錄.json')
+    def save(self):
+        if not self.source or self.canvas.image.isNull():return
+        self.player.pause()
+        try:
+            tc=self.tc(self.frame_ms);base=self.source.stem+'_'+tc.replace(':','-')+'_'+uuid.uuid4().hex[:8];img=base+'.png';orig=base+'_原始.png'
+            records=self.records();items=json.loads(records.read_text(encoding='utf8')) if records.exists() else []
+            if not self.canvas.export().save(str(self.folder/img)) or not self.canvas.image.save(str(self.folder/orig)):raise IOError('PNG 儲存失敗')
+            note=self.note.toPlainText() or '請參考畫面標示';items.append(dict(time=tc,seconds=self.frame_ms/1000,note=note,image=img,original=orig,source=str(self.source)))
+            tmp=records.with_suffix('.tmp');tmp.write_text(json.dumps(items,ensure_ascii=False,indent=2),encoding='utf8');tmp.replace(records)
+            with (self.folder/(self.source.stem+'_修改註解.txt')).open('a',encoding='utf8') as f:f.write(f'[{tc}] {note}\n圖片：{img}\n\n')
+            self.settings.setValue('folders/'+str(self.source),str(self.folder));self.clear();self.note.clear();QMessageBox.information(self,'完成','已儲存修改紀錄')
+        except Exception as e:QMessageBox.warning(self,'儲存失敗（可能留下部分檔案）',str(e))
+    def history(self):
+        if not self.source:return
+        try:
+            items=[x for x in json.loads(self.records().read_text(encoding='utf8')) if x['source']==str(self.source)]
+            labels=[f"{i+1}. {x['time']} {x['note'][:60]}" for i,x in enumerate(items)]
+            s,ok=QInputDialog.getItem(self,'歷史紀錄','跳轉至',labels,0,False)
+            if ok:self.player.pause();self.seek(round(items[labels.index(s)]['seconds']*1000))
+        except Exception as e:QMessageBox.information(self,'歷史紀錄',str(e))
+if __name__=='__main__':
+    app=QApplication(sys.argv);w=Studio();w.show();sys.exit(app.exec())
