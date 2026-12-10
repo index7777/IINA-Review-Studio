@@ -4,17 +4,12 @@ trap 'echo "安裝中止，請查看上方訊息。"; read -r -p "按 Enter 離�
 ROOT="$HOME/Library/Application Support/IINA Review Studio"
 CONF="$HOME/.config/mpv"
 mkdir -p "$ROOT" "$CONF/scripts"
-if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find swiftc >/dev/null 2>&1; then
-  echo '需要 Apple Command Line Tools。請完成系統安裝後，再雙擊本檔。'
-  xcode-select --install || true
-  read -r -p '按 Enter 離開'; exit 0
+HERE="$(cd "$(dirname "$0")" && pwd)"
+if [[ ! -f "$HERE/Studio" || ! -f "$HERE/note.lua" ]]; then
+  echo '請從 GitHub Actions 下載已編譯的安裝包，不要使用 Code → Download ZIP。'
+  read -r -p '按 Enter 離開'; exit 1
 fi
-if [[ ! -f "$(dirname "$0")/Studio.swift" || ! -f "$(dirname "$0")/note.lua" ]]; then
-  echo '找不到 Studio.swift 或 note.lua；請下載整個專案後再執行。'
-  exit 1
-fi
-cp "$(dirname "$0")/Studio.swift" "$ROOT/Studio.swift"
-xcrun swiftc "$ROOT/Studio.swift" -o "$ROOT/Studio" -framework AppKit
+if [[ "$(uname -m)" != arm64 ]]; then echo '此安裝包需要 Apple Silicon Mac'; read -r -p '按 Enter 離開'; exit 1; fi
 if pgrep -x IINA >/dev/null; then
   osascript -e 'tell application id "com.colliderli.iina" to quit'
   sleep 3
@@ -27,7 +22,8 @@ if [[ ! -d /Applications/IINA.app ]]; then echo '請先安裝 IINA 至應用程�
 BACKUP="$ROOT/backup-$(date +%Y%m%d-%H%M%S)";mkdir -p "$BACKUP"
 defaults export com.colliderli.iina "$BACKUP/iina.plist" || true
 if [[ -f "$CONF/scripts/note.lua" ]]; then cp "$CONF/scripts/note.lua" "$BACKUP/"; fi
-cp "$(dirname "$0")/note.lua" "$CONF/scripts/note.lua"
+install -m 755 "$HERE/Studio" "$ROOT/Studio"
+cp "$HERE/note.lua" "$CONF/scripts/note.lua"
 defaults write com.colliderli.iina enableAdvancedSettings -bool true
 defaults write com.colliderli.iina useUserDefinedConfDir -bool true
 defaults write com.colliderli.iina userDefinedConfDir -string "$CONF"
