@@ -1,0 +1,19 @@
+name: macOS Build Check
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell script syntax
+        run: bash -n IINA_Review_Studio.command
+      - name: Compile AppKit review window
+        run: swiftc Studio.swift -o "$RUNNER_TEMP/IINA-Review-Studio" -framework AppKit
+      - name: Verify executable
+        run: test -x "$RUNNER_TEMP/IINA-Review-Studio"
