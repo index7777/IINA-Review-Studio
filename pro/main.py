@@ -41,7 +41,7 @@ class Canvas(QWidget):
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
     def mousePressEvent(self,e):
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
-        self.window().player.pause(); a=self.point(e)
+        self.window().player.pause();self.window().reviewing=True; a=self.point(e)
         if self.tool=='橡皮擦':
             if self.marks: self.redo.append(self.marks.pop());self.update()
             return
@@ -64,7 +64,7 @@ class Canvas(QWidget):
 class Studio(QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle('Review Studio Pro');self.resize(1100,800)
-        self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None
+        self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
         self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setMaximumHeight(80)
@@ -84,9 +84,9 @@ class Studio(QMainWindow):
     def open(self):
         p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
         if not p:return
-        self.close_decoder();self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play();self.canvas.setFocus()
+        self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play();self.canvas.setFocus()
     def frame(self,f):
-        if self.exact or not f.isValid():return
+        if self.exact or self.reviewing or not f.isValid():return
         im=f.toImage()
         if im.isNull():return
         self.canvas.image=im;self.frame_ms=f.startTime()/1000 if f.startTime()>=0 else self.player.position()
@@ -104,12 +104,15 @@ class Studio(QMainWindow):
         if self.decoder:self.decoder.close()
         self.decoder=None;self.iterator=None;self.pending=None
     def seek(self,n):
-        self.close_decoder();self.exact=False;self.clear();self.player.setPosition(n)
+        self.close_decoder();self.reviewing=False;self.exact=False;self.clear();self.player.setPosition(n)
     def step(self,d):
         if not self.source:return
         self.player.pause()
         try:
             target=self.frame_ms
+            cached=self.frame_cache.get((round(target,3),d))
+            if cached is not None:
+                self.canvas.image,self.frame_ms,self.frame_index=cached;self.exact=True;self.clear();self.canvas.update();self.position(round(self.frame_ms));return
             # Decode presentation-order frames from the start for correctness,
             # including variable frame rate and B-frames. Slow on long clips.
             self.close_decoder()
@@ -133,6 +136,8 @@ class Studio(QMainWindow):
             self.canvas.image=QImage(arr.data,w,h,arr.strides[0],QImage.Format_RGB888).copy()
             self.frame_ms=float((chosen.pts-origin)*stream.time_base)*1000
             self.frame_index=index
+            if len(self.frame_cache)>=24:self.frame_cache.clear()
+            self.frame_cache[(round(target,3),d)]=(self.canvas.image,self.frame_ms,index)
             self.canvas.update();self.position(round(self.frame_ms))
         except Exception as e:QMessageBox.warning(self,'逐格解碼失敗',str(e))
         finally:self.close_decoder()
@@ -141,10 +146,10 @@ class Studio(QMainWindow):
         if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
         else:
             if self.exact:self.player.setPosition(round(self.frame_ms));self.exact=False
-            self.clear();self.player.play()
+            self.reviewing=False;self.clear();self.player.play()
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
-        self.player.pause();self.canvas.setFocus()
+        self.player.pause();self.reviewing=True;self.canvas.setFocus()
     def color(self):
         c=QColorDialog.getColor(self.canvas.color,self)
         if c.isValid():self.canvas.color=c
