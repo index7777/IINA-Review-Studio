@@ -3,6 +3,7 @@ local u=require 'mp.utils'
 local root=os.getenv('HOME')..'/Library/Application Support/IINA Review Studio'
 local overlay=mp.create_osd_overlay('ass-events')
 local visible=true
+mp.set_property_number('osd-level',1)
 local busy=false
 local function tc(t)
  local n=math.floor(math.max(0,t)*1000+0.5)
@@ -43,11 +44,13 @@ mp.add_periodic_timer(0.03,refresh)
 mp.add_forced_key_binding('T','review-clock',function() visible=not visible;refresh() end)
 mp.add_forced_key_binding('F','review-filename',function() filename_visible=not filename_visible;refresh() end)
 local function review()
- if busy then return end
+ mp.osd_message('Review Studio: N received',2)
+ if busy then mp.osd_message('Review Studio is busy',3);return end
  local p=mp.get_property('path');local t=mp.get_property_number('time-pos')
- if not p or not t or p:match('^%a[%w+.-]*://') then return end
+ if not p or not t or p:match('^%a[%w+.-]*://') then mp.osd_message('Review Studio: local video required',3);return end
  if p:sub(1,1)~='/' then p=u.join_path(mp.get_property('working-directory'),p) end
  mp.set_property_bool('pause',true);t=mp.get_property_number('time-pos',t)
+ if not u.file_info(root..'/Studio') then mp.osd_message('Review Studio executable missing',4);return end
  local id=tostring(os.time())..'-'..tostring(math.random(100000,999999));local shot=root..'/'..id..'.png';local jump=root..'/'..id..'.seek'
  local ok=pcall(mp.commandv,'screenshot-to-file',shot,'video')
  if not ok or not u.file_info(shot) then mp.osd_message('Screenshot failed');return end
