@@ -60,3 +60,7 @@ local function review()
 end
 mp.add_forced_key_binding('n','review-note',review)
 mp.add_forced_key_binding('N','review-note-upper',review)
+
+mp.register_script_message('review-note',review)
+mp.osd_message('Review Studio loaded',3)
+mp.msg.info('Review Studio loaded; N binding registered')
