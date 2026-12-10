@@ -23,11 +23,29 @@ install -m 755 "$HERE/Studio" "$ROOT/Studio"
 install -m 644 "$HERE/note.lua" "$CONF/scripts/note.lua"
 cmp "$HERE/note.lua" "$CONF/scripts/note.lua"
 test -x "$ROOT/Studio"
-# Preserve existing input.conf and add an explicit mpv binding.
-touch "$CONF/input.conf"
-if ! grep -Fxq 'n script-message-to note review-note' "$CONF/input.conf"; then
- printf '\n# Review Studio\nn script-message-to note review-note\nN script-message-to note review-note\n' >> "$CONF/input.conf"
-fi
+# IINA 1.5 uses its own active keybinding configuration.
+KEYDIR="$HOME/Library/Application Support/com.colliderli.iina/input_conf"
+mkdir -p "$KEYDIR"
+ACTIVE="$(defaults read "$DOMAIN" currentInputConfigName 2>/dev/null || echo 'IINA Default')"
+case "$ACTIVE" in
+ 'IINA Default') BASE="$APP/Contents/Resources/config/iina-default-input.conf";;
+ 'mpv Default'|'MPV Default') BASE="$APP/Contents/Resources/config/input.conf";;
+ 'VLC Default') BASE="$APP/Contents/Resources/config/vlc-default-input.conf";;
+ 'Movist Default') BASE="$APP/Contents/Resources/config/movist-default-input.conf";;
+ 'Movist v2 Default') BASE="$APP/Contents/Resources/config/movist-v2-default-input.conf";;
+ *) BASE="$KEYDIR/$ACTIVE.conf";;
+esac
+[[ -f "$BASE" ]] || { echo "找不到目前的快捷鍵配置，未切換快捷鍵。" >&2; exit 1; }
+NAME="Review Studio"
+DEST="$KEYDIR/$NAME.conf"
+[[ ! -f "$DEST" ]] || cp "$DEST" "$BACKUP/Review Studio.conf"
+TMP="$(mktemp "$KEYDIR/.review-XXXXXXXX")"
+awk '$1 != "n" && $1 != "N" && $1 != "Shift+n" && !($1 == "#@iina" && ($2 == "n" || $2 == "N" || $2 == "Shift+n"))' "$BASE" > "$TMP"
+printf '\n# Review Studio\nn script-message-to note review-note\nN script-message-to note review-note\n' >> "$TMP"
+mv "$TMP" "$DEST"
+defaults write "$DOMAIN" currentInputConfigName -string "$NAME"
+[[ "$(defaults read "$DOMAIN" currentInputConfigName)" == "$NAME" ]]
+grep -Fxq 'n script-message-to note review-note' "$DEST"
 defaults write "$DOMAIN" enableAdvancedSettings -bool true
 defaults write "$DOMAIN" useUserDefinedConfDir -bool true
 defaults write "$DOMAIN" userDefinedConfDir -string "$CONF"
