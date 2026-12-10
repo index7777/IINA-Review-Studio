@@ -41,7 +41,7 @@ class Canvas(QWidget):
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
     def mousePressEvent(self,e):
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
-        self.window().player.pause();self.window().reviewing=True; a=self.point(e)
+        self.window().player.pause();self.window().reviewing=True;self.window().position(round(self.window().frame_ms)); a=self.point(e)
         if self.tool=='橡皮擦':
             if self.marks: self.redo.append(self.marks.pop());self.update()
             return
@@ -67,7 +67,7 @@ class Studio(QMainWindow):
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
-        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setMaximumHeight(80)
+        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
         self.slider=QSlider(Qt.Horizontal);self.slider.sliderMoved.connect(self.seek);self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)));self.player.positionChanged.connect(self.position)
         w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w);bar=QHBoxLayout();v.addLayout(bar)
         def btn(row,title,fn):
@@ -93,7 +93,7 @@ class Studio(QMainWindow):
         if f.endTime()>f.startTime()>=0:self.fps=1000000/(f.endTime()-f.startTime())
         self.canvas.update();self.position(self.player.position())
     def position(self,n):
-        if self.exact:n=round(self.frame_ms)
+        if self.exact or self.reviewing:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
         if self.exact:n=round(self.frame_ms)
         self.clock.setText((self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact else ''))
@@ -145,11 +145,11 @@ class Studio(QMainWindow):
     def toggle(self):
         if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
         else:
-            if self.exact:self.player.setPosition(round(self.frame_ms));self.exact=False
+            if self.exact or self.reviewing:self.player.setPosition(round(self.frame_ms));self.exact=False
             self.reviewing=False;self.clear();self.player.play()
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
-        self.player.pause();self.reviewing=True;self.canvas.setFocus()
+        self.player.pause();self.reviewing=True;self.canvas.setFocus();self.position(round(self.frame_ms))
     def color(self):
         c=QColorDialog.getColor(self.canvas.color,self)
         if c.isValid():self.canvas.color=c
@@ -160,11 +160,13 @@ class Studio(QMainWindow):
     def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.update()
     def choose(self):
         p=QFileDialog.getExistingDirectory(self,'選擇專案資料夾',str(self.folder or Path.home()))
-        if p:self.folder=Path(p);self.path.setText(p)
+        if p:
+            self.folder=Path(p);self.path.setText(p)
+            if self.source:self.settings.setValue('folders/'+str(self.source),p)
     def records(self):return self.folder/(self.source.stem+'_修改註解.txt')
     def save(self):
         if not self.source or self.canvas.image.isNull():return
-        self.player.pause()
+        self.player.pause();self.reviewing=True;self.position(round(self.frame_ms))
         try:
             tc=self.tc(self.frame_ms);base=self.source.stem+'_'+tc.replace(':','-')+'_'+uuid.uuid4().hex[:8];img=base+'.png'
             if not self.canvas.export().save(str(self.folder/img)):raise IOError('PNG 儲存失敗')
