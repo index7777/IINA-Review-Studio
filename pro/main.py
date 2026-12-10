@@ -76,7 +76,7 @@ class Studio(QMainWindow):
         v.addWidget(self.clock);v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
         btn(controls,'上一格（近似）',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格（近似）',lambda:self.step(1));btn(controls,'歷史紀錄',self.history)
         v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
-        for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.player.pause)]:
+        for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
             s=QShortcut(QKeySequence(key),self);s.activated.connect(fn)
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
@@ -102,6 +102,9 @@ class Studio(QMainWindow):
     def toggle(self):
         if self.player.playbackState()==QMediaPlayer.PlayingState:self.player.pause()
         else:self.clear();self.player.play()
+    def begin_review(self):
+        if not self.source or self.canvas.image.isNull():return
+        self.player.pause();self.note.setFocus()
     def color(self):
         c=QColorDialog.getColor(self.canvas.color,self)
         if c.isValid():self.canvas.color=c
