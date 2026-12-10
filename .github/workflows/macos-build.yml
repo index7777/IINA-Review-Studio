@@ -17,3 +17,15 @@ jobs:
         run: swiftc Studio.swift -o "$RUNNER_TEMP/IINA-Review-Studio" -framework AppKit
       - name: Verify executable
         run: test -x "$RUNNER_TEMP/IINA-Review-Studio"
+      - name: Package Apple Silicon installer
+        run: |
+          mkdir -p package
+          cp IINA_Review_Studio.command note.lua package/
+          swiftc Studio.swift -target arm64-apple-macos13.0 -o package/Studio -framework AppKit
+          codesign --force --sign - package/Studio
+          chmod 755 package/Studio package/IINA_Review_Studio.command
+          (cd package && zip -r ../IINA-Review-Studio-Apple-Silicon.zip .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IINA-Review-Studio-Installer
+          path: IINA-Review-Studio-Apple-Silicon.zip
