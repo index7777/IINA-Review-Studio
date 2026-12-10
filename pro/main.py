@@ -101,7 +101,9 @@ class Studio(QMainWindow):
     def open(self):
         p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
         if not p:return
-        self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+p,str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(p));self.player.play();self.canvas.setFocus();self.refresh_history()
+        self.load_source(p)
+    def load_source(self,p):
+        self.player.stop();self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.frame_ms=0;self.frame_index=None;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+str(p),str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(str(p)));self.player.play();self.canvas.setFocus();self.refresh_history();self.position(0)
     def frame(self,f):
         if self.exact or self.reviewing or not f.isValid():return
         im=f.toImage()
@@ -193,7 +195,7 @@ class Studio(QMainWindow):
         if self.canvas.marks:self.canvas.redo.append(self.canvas.marks.pop());self.canvas.update()
     def redo(self):
         if self.canvas.redo:self.canvas.marks.append(self.canvas.redo.pop());self.canvas.update()
-    def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.update()
+    def clear(self):self.canvas.marks.clear();self.canvas.redo.clear();self.canvas.active=None;self.canvas.update()
     def choose(self):
         p=QFileDialog.getExistingDirectory(self,'選擇專案資料夾',str(self.folder or Path.home()))
         if p:
@@ -205,6 +207,7 @@ class Studio(QMainWindow):
         if not self.source or self.canvas.image.isNull():return
         self.player.pause();self.reviewing=True;self.position(round(self.frame_ms))
         try:
+            self.folder.mkdir(parents=True,exist_ok=True)
             tc=self.tc(self.frame_ms);base=self.source.stem+'_'+tc.replace(':','-')+'_'+uuid.uuid4().hex[:8];img=base+'.png'
             if not self.canvas.export().save(str(self.folder/img)):raise IOError('PNG 儲存失敗')
             note=self.note.toPlainText() or '請參考畫面標示'
@@ -233,5 +236,9 @@ class Studio(QMainWindow):
         ms=item.data(Qt.UserRole)
         if ms is not None:
             self.player.pause();self.seek(ms);self.canvas.setFocus()
+    def closeEvent(self,event):
+        self.player.stop();self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
-    app=QApplication(sys.argv);w=Studio();w.show();sys.exit(app.exec())
+    app=QApplication(sys.argv);w=Studio();w.show()
+    if '--smoke-test' in sys.argv:QTimer.singleShot(500,app.quit)
+    sys.exit(app.exec())

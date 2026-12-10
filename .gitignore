@@ -1,0 +1,9 @@
+.venv/
+.uv-cache/
+.wheel-check/
+.wheel-check-resolved.txt
+__pycache__/
+build/
+dist/
+*.spec
+*.zip
