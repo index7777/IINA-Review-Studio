@@ -34,7 +34,7 @@ jobs:
       - run: python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --name ReviewStudioPro pro/main.py
       - name: Verify and smoke test application bundle
         run: |
-          lipo -verify_arch arm64 dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro
+          lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64
           codesign --verify --deep --strict dist/ReviewStudioPro.app
           QT_QPA_PLATFORM=offscreen dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro --smoke-test
       - if: runner.os == 'macOS'
