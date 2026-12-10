@@ -2,6 +2,7 @@ import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from fractions import Fraction
@@ -12,6 +13,8 @@ import numpy as np
 from PySide6.QtCore import Qt, QPointF, QSettings
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtTest import QTest
+from PySide6.QtMultimedia import QMediaPlayer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from main import Studio
@@ -120,6 +123,24 @@ class StudioTests(unittest.TestCase):
     def test_timecode(self):
         self.assertEqual(Studio.tc(3723456), '01:02:03.456')
         self.assertEqual(Studio.tc(-1), '00:00:00.000')
+
+    def test_mov_playback_and_n_shortcut(self):
+        self.window.show()
+        self.window.load_source(str(self.video))
+        deadline = time.monotonic() + 10
+        while self.window.canvas.image.isNull() and time.monotonic() < deadline:
+            QTest.qWait(50)
+        self.assertFalse(self.window.canvas.image.isNull(), 'MOV playback did not deliver a video frame')
+        self.window.activateWindow()
+        self.window.canvas.setFocus()
+        QTest.qWait(100)
+        QTest.keyClick(self.window.canvas, Qt.Key_N)
+        self.assertTrue(self.window.reviewing)
+        self.assertEqual(self.window.player.playbackState(), QMediaPlayer.PausedState)
+        timestamp = self.window.frame_ms
+        QTest.qWait(100)
+        self.assertEqual(self.window.frame_ms, timestamp)
+        self.warning.assert_not_called()
 
 
 if __name__ == '__main__':

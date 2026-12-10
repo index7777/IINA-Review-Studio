@@ -237,7 +237,7 @@ class Studio(QMainWindow):
         if ms is not None:
             self.player.pause();self.seek(ms);self.canvas.setFocus()
     def closeEvent(self,event):
-        self.player.stop();self.close_decoder();super().closeEvent(event)
+        self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()
     if '--smoke-test' in sys.argv:QTimer.singleShot(500,app.quit)
