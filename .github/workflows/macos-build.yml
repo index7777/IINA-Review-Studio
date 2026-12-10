@@ -29,3 +29,16 @@ jobs:
         with:
           name: IINA-Review-Studio-Installer
           path: IINA-Review-Studio-Apple-Silicon.zip
+      - name: Build graphical repair app
+        run: |
+          bash -n repair.sh
+          osacompile -o 'Review Studio Repair.app' Repair.applescript
+          R='Review Studio Repair.app/Contents/Resources'
+          cp repair.sh note.lua package/Studio "$R/"
+          chmod 755 "$R/Studio" "$R/repair.sh"
+          codesign --force --deep --sign - 'Review Studio Repair.app'
+          ditto -c -k --keepParent 'Review Studio Repair.app' Review-Studio-Repair.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Review-Studio-Repair
+          path: Review-Studio-Repair.zip
