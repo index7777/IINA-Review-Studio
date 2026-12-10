@@ -31,7 +31,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s pro/tests -v
-      - run: python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --name ReviewStudioPro pro/main.py
+      - run: python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --name ReviewStudioPro pro/main.py
       - name: Verify and smoke test application bundle
         run: |
           lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64

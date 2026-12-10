@@ -240,5 +240,11 @@ class Studio(QMainWindow):
         self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()
-    if '--smoke-test' in sys.argv:QTimer.singleShot(500,app.quit)
+    if '--smoke-test' in sys.argv:
+        # PyAV loads NumPy dynamically; verify it also works inside the bundle.
+        pixels=av.VideoFrame(16,16,'rgb24').to_ndarray(format='rgb24')
+        assert pixels.shape==(16,16,3)
+        w.canvas.image=QImage(pixels.data,16,16,pixels.strides[0],QImage.Format_RGB888).copy()
+        assert not w.canvas.export().isNull()
+        QTimer.singleShot(500,app.quit)
     sys.exit(app.exec())
