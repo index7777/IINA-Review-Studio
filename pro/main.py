@@ -10,7 +10,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 
-APP_VERSION = '1.2.1'
+APP_VERSION = '1.2.2'
 
 
 def cheer_logo():
@@ -165,7 +165,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.brand_logo=cheer_logo()
         header.addWidget(self.brand_logo)
         header.addSpacing(8)
-        self.media_name=QLabel('尚未開啟影片');self.media_name.setObjectName('mediaName')
+        self.media_name=QLabel();self.media_name.setObjectName('mediaName')
         self.media_name.setTextFormat(Qt.PlainText)
         self.media_name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         header.addWidget(self.media_name,1);v.addLayout(header)
@@ -174,7 +174,9 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         surface.addWidget(self.canvas,1)
         self.transport=QWidget();self.transport.setObjectName('transport')
         transport=QVBoxLayout(self.transport);transport.setContentsMargins(12,2,12,8)
-        self.transport_row=QHBoxLayout();transport.addLayout(self.transport_row)
+        self.transport_row=QGridLayout();transport.addLayout(self.transport_row)
+        self.transport_row.setColumnStretch(0,1)
+        self.transport_row.setColumnStretch(2,1)
         timeline=QHBoxLayout()
         timeline.setSpacing(12)
         timeline.addWidget(self.clock)
@@ -187,7 +189,6 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         bar=QHBoxLayout();review.addLayout(bar)
         def btn(row,title,fn):
             b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b);return b
-        btn(header,'開啟影片',self.open)
         bar.addWidget(QLabel('審片標註'));tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
         btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
@@ -261,7 +262,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         if self.exact or self.reviewing:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
         if self.exact:n=round(self.frame_ms)
-        name=self.source.name if self.source else '尚未開啟影片'
+        name=self.source.name if self.source else ''
         self.media_name.setText(name+('  ·  審片' if self.reviewing else ''))
         self.media_name.setToolTip(name)
         self.clock.setText(self.tc(n))

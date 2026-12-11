@@ -13,7 +13,7 @@ from PySide6.QtMultimedia import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QProgressDialog, QPushButton, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget,
+    QMenu, QProgressDialog, QPushButton, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget,
 )
 
 
@@ -150,16 +150,21 @@ class ProductionTools:
         self.merge_dialog = None
         self.playlist_list.setDragEnabled(True)
         self.playlist_list.setDefaultDropAction(Qt.CopyAction)
-        row = self.transport_row
         style = self.style()
+        volume_row = QHBoxLayout()
+        playback_row = QHBoxLayout()
+        options_row = QHBoxLayout()
+        self.transport_row.addLayout(volume_row,0,0,Qt.AlignLeft)
+        self.transport_row.addLayout(playback_row,0,1,Qt.AlignCenter)
+        self.transport_row.addLayout(options_row,0,2,Qt.AlignRight)
+        playback_row.setSpacing(10)
 
-        def control(label, callback, icon=None, glyph=None, group=row):
+        def control(label, callback, icon, group):
             button = QToolButton()
-            button.setText(glyph or label)
+            button.setText(label)
             button.setToolTip(label)
             button.setAccessibleName(label)
-            if icon is not None:
-                button.setIcon(transport_icon(style, icon))
+            button.setIcon(transport_icon(style, icon))
             button.clicked.connect(callback)
             group.addWidget(button)
             return button
@@ -172,16 +177,13 @@ class ProductionTools:
         volume.setToolTip('播放音量')
         volume.valueChanged.connect(lambda value: self.audio.setVolume(value / 100))
         mute = control('靜音／取消靜音', lambda: self.audio.setMuted(not self.audio.isMuted()),
-                       QStyle.SP_MediaVolume)
+                       QStyle.SP_MediaVolume, volume_row)
         volume_icon = transport_icon(style, QStyle.SP_MediaVolume)
         muted_icon = transport_icon(style, QStyle.SP_MediaVolumeMuted)
         self.audio.mutedChanged.connect(lambda muted: mute.setIcon(muted_icon if muted else volume_icon))
-        row.addWidget(volume)
-        row.addStretch(1)
-        control('上一片', lambda: self.change_video(-1), QStyle.SP_MediaSkipBackward)
-        control('倒退 5 秒', lambda: self.seek_relative(-5000), glyph='−5s')
-        control('上一格', lambda: self.step(-1), glyph='‹')
-        play = control('播放／暫停', self.toggle, QStyle.SP_MediaPlay)
+        volume_row.addWidget(volume)
+        control('倒退 5 秒', lambda: self.seek_relative(-5000), QStyle.SP_MediaSeekBackward, playback_row)
+        play = control('播放／暫停', self.toggle, QStyle.SP_MediaPlay, playback_row)
         play.setObjectName('playControl')
         play.setMinimumSize(42, 34)
         play_icon = transport_icon(style, QStyle.SP_MediaPlay, '#131c2a')
@@ -189,15 +191,22 @@ class ProductionTools:
         play.setIcon(play_icon)
         self.player.playbackStateChanged.connect(lambda state: play.setIcon(
             pause_icon if state == QMediaPlayer.PlayingState else play_icon))
-        control('下一格', lambda: self.step(1), glyph='›')
-        control('快進 5 秒', lambda: self.seek_relative(5000), glyph='+5s')
-        control('下一片', lambda: self.change_video(1), QStyle.SP_MediaSkipForward)
-        row.addStretch(1)
-        playlist = QToolButton()
-        playlist.setDefaultAction(self.playlist_dock.toggleViewAction())
-        row.addWidget(playlist)
-        self.review_panel_toggle=control('審片面板', self.toggle_work_panel)
+        control('快進 5 秒', lambda: self.seek_relative(5000), QStyle.SP_MediaSeekForward, playback_row)
+        more = QToolButton()
+        more.setText('更多')
+        more.setToolTip('播放選項')
+        more.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(more)
+        menu.addAction('上一片', lambda: self.change_video(-1))
+        menu.addAction('下一片', lambda: self.change_video(1))
+        menu.addAction('上一格', lambda: self.step(-1))
+        menu.addAction('下一格', lambda: self.step(1))
+        menu.addSeparator()
+        menu.addAction(self.playlist_dock.toggleViewAction())
+        self.review_panel_toggle=menu.addAction('審片面板', self.toggle_work_panel)
         self.review_panel_toggle.setCheckable(True)
+        more.setMenu(menu)
+        options_row.addWidget(more)
         self.work_panel.hide()
         self.work_sizes = [560, 190]
         export_menu = self.menuBar().addMenu('輸出')
@@ -208,7 +217,7 @@ class ProductionTools:
         recording_row = QHBoxLayout(recording_panel)
         recording_row.setContentsMargins(8,3,3,3)
         recording_row.setSpacing(5)
-        row.addWidget(recording_panel)
+        options_row.addWidget(recording_panel)
         self.record_indicator = QLabel()
         self.record_indicator.setFixedSize(8,8)
         recording_row.addWidget(self.record_indicator)
@@ -218,7 +227,7 @@ class ProductionTools:
         self.record_action.clicked.connect(self.toggle_recording)
         recording_row.addWidget(self.record_action)
         self.record_pause_action = control('暫停錄影', self.toggle_record_pause,
-                                           QStyle.SP_MediaPause, group=recording_row)
+                                           QStyle.SP_MediaPause, recording_row)
         self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
@@ -464,11 +473,8 @@ class ProductionTools:
         self.record_indicator.setStyleSheet(f'background: {color}; border-radius: 4px;')
         self.record_indicator.setToolTip(label)
         self.record_indicator.setAccessibleName(label)
-        if active:
-            self.statusBar().showMessage(label)
-        else:
+        if not active:
             self.record_elapsed.setText('00:00')
-            self.statusBar().clearMessage()
 
     def record_duration_changed(self, milliseconds):
         seconds = milliseconds // 1000
