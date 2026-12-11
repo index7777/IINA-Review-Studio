@@ -5,7 +5,7 @@ from pathlib import Path
 import av
 import imageio_ffmpeg
 from PySide6.QtCore import QSize, QThread, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtMultimedia import (
     QAudioInput, QMediaCaptureSession, QMediaDevices, QMediaFormat, QMediaPlayer,
     QMediaRecorder, QWindowCapture,
@@ -212,6 +212,13 @@ class ProductionTools:
         export_menu = self.menuBar().addMenu('輸出')
         export_menu.addAction('合併影片', self.show_merge_dialog)
         self.recorder = None
+        self.countdown_remaining = 0
+        self.countdown_timer = QTimer(self)
+        self.countdown_timer.setInterval(1000)
+        self.countdown_timer.timeout.connect(self.advance_record_countdown)
+        self.countdown_cancel = QShortcut(QKeySequence('Esc'), self)
+        self.countdown_cancel.setEnabled(False)
+        self.countdown_cancel.activated.connect(self.cancel_record_countdown)
         recording_panel = QWidget()
         recording_panel.setObjectName('recordingPanel')
         recording_row = QHBoxLayout(recording_panel)
@@ -223,11 +230,14 @@ class ProductionTools:
         recording_row.addWidget(self.record_indicator)
         self.record_elapsed = QLabel('00:00')
         recording_row.addWidget(self.record_elapsed)
-        self.record_action = QPushButton('開始錄影')
-        self.record_action.clicked.connect(self.toggle_recording)
-        recording_row.addWidget(self.record_action)
+        self.record_action = control('開始錄影', self.toggle_recording,
+                                     QStyle.SP_MediaStop, recording_row)
+        self.record_action.setObjectName('recordControl')
         self.record_pause_action = control('暫停錄影', self.toggle_record_pause,
                                            QStyle.SP_MediaPause, recording_row)
+        self.record_pause_action.setObjectName('recordPauseControl')
+        self.record_action.setFixedSize(32,30)
+        self.record_pause_action.setFixedSize(32,30)
         self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
@@ -355,6 +365,9 @@ class ProductionTools:
         dialog.show()
 
     def toggle_recording(self):
+        if self.countdown_remaining:
+            self.cancel_record_countdown()
+            return
         if self.recorder is not None and self.recorder.recorderState() != QMediaRecorder.StoppedState:
             self.recorder.stop()
             self.window_capture.stop()
@@ -404,46 +417,37 @@ class ProductionTools:
             size.width() * ratio, size.height() * ratio, scale.currentData())))
         self.recorder.setOutputLocation(QUrl.fromLocalFile(output))
         self.window_capture.setWindow(windows[0])
-        if not self.record_countdown():
+        self.countdown_remaining = 3
+        self.canvas.countdown = 3
+        self.canvas.update()
+        self.countdown_cancel.setEnabled(True)
+        self.record_action.setToolTip('取消倒數（Esc）')
+        self.record_action.setAccessibleName('取消倒數')
+        self.countdown_timer.start()
+
+    def advance_record_countdown(self):
+        self.countdown_remaining -= 1
+        self.canvas.countdown = self.countdown_remaining
+        self.canvas.update()
+        if self.countdown_remaining:
             return
+        self.countdown_timer.stop()
+        self.countdown_cancel.setEnabled(False)
+        # Put the final clean canvas on screen before starting the capture.
+        self.canvas.repaint()
         self.window_capture.start()
         if self.window_capture.isActive():
             self.recorder.record()
+        else:
+            self.record_state_changed(QMediaRecorder.StoppedState)
 
-    def record_countdown(self):
-        dialog = QDialog(self)
-        dialog.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(30,18,30,22)
-        title = QLabel('即將開始錄影')
-        title.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title)
-        counter = QLabel('3')
-        counter.setAlignment(Qt.AlignCenter)
-        counter.setStyleSheet('font-size: 48px; font-weight: bold;')
-        layout.addWidget(counter)
-        cancel = QPushButton('取消')
-        cancel.clicked.connect(dialog.reject)
-        layout.addWidget(cancel)
-        timer = QTimer(dialog)
-
-        def tick():
-            remaining = int(counter.text()) - 1
-            if remaining:
-                counter.setText(str(remaining))
-            else:
-                timer.stop()
-                dialog.accept()
-
-        timer.timeout.connect(tick)
-        timer.start(1000)
-        dialog.adjustSize()
-        center = self.canvas.mapToGlobal(self.canvas.rect().center())
-        dialog.move(center - dialog.rect().center())
-        accepted = dialog.exec() == QDialog.Accepted
-        timer.stop()
-        dialog.deleteLater()
-        return accepted
+    def cancel_record_countdown(self):
+        self.countdown_timer.stop()
+        self.countdown_remaining = 0
+        self.canvas.countdown = 0
+        self.canvas.update()
+        self.countdown_cancel.setEnabled(False)
+        self.record_state_changed(QMediaRecorder.StoppedState)
 
     def toggle_record_pause(self):
         if self.recorder is None:
@@ -458,8 +462,20 @@ class ProductionTools:
         active = state != QMediaRecorder.StoppedState
         paused = state == QMediaRecorder.PausedState
         self.record_action.setText('停止錄影' if active else '開始錄影')
-        self.record_action.setStyleSheet(
-            'background: #a12d41; color: white;' if active else '')
+        label = self.record_action.text()
+        self.record_action.setToolTip(label)
+        self.record_action.setAccessibleName(label)
+        if active:
+            self.record_action.setIcon(transport_icon(self.style(), QStyle.SP_MediaStop, '#ff8c9b'))
+        else:
+            pixmap = QPixmap(16, 16)
+            pixmap.fill(Qt.transparent)
+            with QPainter(pixmap) as painter:
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor('#ff596d'))
+                painter.drawEllipse(3, 3, 10, 10)
+            self.record_action.setIcon(QIcon(pixmap))
         self.record_pause_action.setEnabled(active)
         action = '繼續錄影' if paused else '暫停錄影'
         self.record_pause_action.setToolTip(action)
@@ -486,6 +502,8 @@ class ProductionTools:
         self.statusBar().showMessage(f'錄影失敗：{message}', 12000)
 
     def production_can_close(self):
+        if self.countdown_remaining:
+            self.cancel_record_countdown()
         if self.merge_worker is not None or (
             self.recorder is not None and self.recorder.recorderState() != QMediaRecorder.StoppedState
         ):

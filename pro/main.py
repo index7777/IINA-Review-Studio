@@ -3,18 +3,19 @@ from pathlib import Path
 import av
 from fractions import Fraction
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
-from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 
-APP_VERSION = '1.2.2'
+APP_VERSION = '1.2.3'
+ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
 def cheer_logo():
-    logo_path = Path(__file__).resolve().parent / 'assets' / 'cheer.svg'
+    logo_path = ASSETS / 'cheer.svg'
     svg = QSvgRenderer(str(logo_path))
     label = QLabel()
     label.setAccessibleName('Cheer Digit Art')
@@ -34,6 +35,7 @@ def cheer_logo():
 class Canvas(QWidget):
     def __init__(self):
         super().__init__()
+        self.welcome_art = QImage(str(ASSETS / 'review-studio-art.jpg'))
         self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
         self.history=[];self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False
         self.setToolTip('文字：點空白處新增；拖曳已有文字移動；雙擊文字重新編輯。可加入多段、多行文字。')
@@ -89,9 +91,25 @@ class Canvas(QWidget):
                 for x,y in zip(ps,ps[1:]): p.drawLine(x,y)
     def paintEvent(self,e):
         p=QPainter(self);p.fillRect(self.rect(),Qt.black);p.setRenderHint(QPainter.Antialiasing)
+        if self.image.isNull() and not self.welcome_art.isNull():
+            size = min(self.width(), self.height(), 620)
+            target = QRectF((self.width()-size)/2, (self.height()-size)/2, size, size)
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(target, self.welcome_art)
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
         if self.selected is not None and self.selected<len(self.marks):
             p.setPen(QPen(QColor('#8db8ef'),1,Qt.DashLine));p.drawRect(self.text_rect(self.marks[self.selected],self.rect_image()).adjusted(-4,-4,4,4))
+        countdown = getattr(self, 'countdown', 0)
+        if countdown:
+            font = p.font()
+            font.setBold(True)
+            font.setPixelSize(max(48, min(120, self.height() // 5)))
+            digit = QPainterPath()
+            digit.addText(QPointF(), font, str(countdown))
+            center = self.rect_image().center() - digit.boundingRect().center()
+            digit.translate(center)
+            p.strokePath(digit, QPen(QColor(0, 0, 0, 190), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.fillPath(digit, QColor('#f9fafb'))
     def mousePressEvent(self,e):
         if e.button()!=Qt.LeftButton:return
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
@@ -143,6 +161,7 @@ class Canvas(QWidget):
 class Studio(ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION}');self.resize(1100,800)
+        self.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
@@ -421,6 +440,8 @@ if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()
     if '--smoke-test' in sys.argv:
         assert not w.brand_logo.pixmap().isNull(), 'Cheer logo missing from bundle'
+        assert not w.windowIcon().isNull(), 'Review Studio app icon missing from bundle'
+        assert not w.canvas.welcome_art.isNull(), 'Review Studio artwork missing from bundle'
         import subprocess
         from imageio_ffmpeg import get_ffmpeg_exe
         subprocess.run([get_ffmpeg_exe(), '-version'], check=True,

@@ -36,9 +36,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m unittest discover -s pro/tests -v
       - if: runner.os == 'macOS'
-        run: python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --name ReviewStudioPro pro/main.py
+        run: |
+          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-art.jpg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --name ReviewStudioPro pro/main.py
       - if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --name ReviewStudioPro pro/main.py
+        run: |
+          python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-art.jpg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
       - name: Verify and smoke test application bundle
         if: runner.os == 'macOS'
         run: |
