@@ -7,6 +7,9 @@ from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QK
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
+from production_tools import ProductionTools
+
+APP_VERSION = '1.1.0'
 
 class Canvas(QWidget):
     def __init__(self):
@@ -117,14 +120,24 @@ class Canvas(QWidget):
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
-class Studio(PlayerFeatures,QMainWindow):
+class Studio(ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
-        super().__init__();self.setWindowTitle('Review Studio Pro');self.resize(1100,800)
+        super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION}');self.resize(1100,800)
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
         self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
-        self.slider=QSlider(Qt.Horizontal);self.slider.sliderMoved.connect(self.seek);self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)));self.player.positionChanged.connect(self.position)
+        self.slider=QSlider(Qt.Horizontal)
+        self.slider.setTracking(False)
+        self.scrub_timer=QTimer(self)
+        self.scrub_timer.setSingleShot(True)
+        self.scrub_timer.setInterval(65)
+        self.scrub_timer.timeout.connect(self.seek_to_slider)
+        self.slider.sliderMoved.connect(self.schedule_scrub)
+        self.slider.sliderReleased.connect(self.seek_to_slider)
+        self.slider.actionTriggered.connect(self.timeline_action)
+        self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)))
+        self.player.positionChanged.connect(self.position)
         w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w);bar=QHBoxLayout();v.addLayout(bar)
         def btn(row,title,fn):
             b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b)
@@ -142,6 +155,7 @@ class Studio(PlayerFeatures,QMainWindow):
         self.addDockWidget(Qt.RightDockWidgetArea,self.history_dock)
         self.history_dock.hide()
         self.setup_player_features()
+        self.setup_production_tools()
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #20242b; color: #e6e9ef; font-size: 13px; }
             QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
@@ -195,6 +209,15 @@ class Studio(PlayerFeatures,QMainWindow):
         return self.decoder
     def seek(self,n):
         self.close_decoder();self.reviewing=False;self.exact=False;self.clear();self.player.setPosition(n)
+    def timeline_action(self,action):
+        if action!=QSlider.SliderMove and not self.slider.isSliderDown():
+            self.seek(self.slider.sliderPosition())
+    def schedule_scrub(self,_position):
+        if not self.scrub_timer.isActive():
+            self.scrub_timer.start()
+    def seek_to_slider(self):
+        self.scrub_timer.stop()
+        self.seek(self.slider.sliderPosition())
     def step(self,d):
         if not self.source:return
         self.player.pause()
@@ -308,11 +331,19 @@ class Studio(PlayerFeatures,QMainWindow):
         if ms is not None:
             self.player.pause();self.seek(ms);self.canvas.setFocus()
     def closeEvent(self,event):
+        if not self.production_can_close():
+            event.ignore()
+            return
         self.close_player_features()
         self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()
     if '--smoke-test' in sys.argv:
+        import subprocess
+        from imageio_ffmpeg import get_ffmpeg_exe
+        subprocess.run([get_ffmpeg_exe(), '-version'], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                       creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         # PyAV loads NumPy dynamically; verify it also works inside the bundle.
         pixels=av.VideoFrame(16,16,'rgb24').to_ndarray(format='rgb24')
         assert pixels.shape==(16,16,3)

@@ -42,6 +42,8 @@ jobs:
       - name: Verify and smoke test application bundle
         if: runner.os == 'macOS'
         run: |
+          /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string 錄影時使用您選擇的音訊輸入裝置。' dist/ReviewStudioPro.app/Contents/Info.plist
+          codesign --force --sign - dist/ReviewStudioPro.app
           lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64
           codesign --verify --deep --strict dist/ReviewStudioPro.app
           QT_QPA_PLATFORM=offscreen dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro --smoke-test
@@ -57,10 +59,17 @@ jobs:
           }
           if ($studioProcess.ExitCode -ne 0) { throw "Windows executable failed: $($studioProcess.ExitCode)" }
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/ReviewStudioPro.app ReviewStudioPro-mac-arm64.zip
+        run: |
+          mkdir mac-delivery
+          ditto dist/ReviewStudioPro.app mac-delivery/ReviewStudioPro.app
+          cp pro/Open-Mac-Privacy-Security.webloc mac-delivery/
+          cp pro/Install-macOS.txt mac-delivery/
+          ditto -c -k mac-delivery ReviewStudioPro-mac-arm64.zip
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows-x64.zip
+        run: |
+          Copy-Item pro/Install-Windows.txt dist/ReviewStudioPro/
+          Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ReviewStudioPro-${{ matrix.os }}

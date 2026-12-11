@@ -6,11 +6,18 @@
 
 在 GitHub Actions 的 **Review Studio Pro** 成功執行頁下載 `ReviewStudioPro-macos-15` artifact，解壓外層 artifact 與內層 `ReviewStudioPro-mac-arm64.zip`，將 `ReviewStudioPro.app` 拖進「應用程式」。目前為本機 ad-hoc 簽署，尚未取得 Apple Developer ID 簽章或公證；若 macOS 阻擋首次開啟，請在「系統設定 → 隱私權與安全性」允許開啟已確認來源的程式。
 
+第一次啟動若出現 Gatekeeper 警告，可在 Finder 雙擊 ZIP 內的 `Open-Mac-Privacy-Security.webloc` 開啟「隱私權與安全性」，再按「仍要打開」。這個捷徑與播放器分開，可在播放器獲准啟動前使用。
+
 ## Windows x64 安裝
 
 在 GitHub Actions 的 **Review Studio Pro** 成功執行頁下載 ReviewStudioPro-windows-latest artifact，解壓外層與內層 ReviewStudioPro-windows-x64.zip。保留完整 ReviewStudioPro 資料夾，執行其中的 ReviewStudioPro.exe，不需要安裝 Python、IINA 或 FFmpeg；請勿只複製 EXE，旁邊的 _internal 資料夾也必須保留。目前沒有 Windows 程式碼簽章。
 
 ## 使用
+
+- 播放中可以直接拖曳時間軸。用工具列「收合／展開工作區」切換下方控制區，展開時可拖曳畫面和工作區之間的分隔線。
+- 「開始錄影」錄製 ReviewStudioPro 主視窗。選擇麥克風、系統提供的混音輸入裝置，或不錄音。若要同時錄製麥克風和系統播放聲，需先由系統或音訊工具將兩者混成同一個輸入。Mac 可能需要允許螢幕錄製與麥克風存取。
+- 「合併影片」可加入播放清單選取的項目，或從播放清單拖入。可拖曳或按上移、下移調整順序。輸出為 MP4，尺寸以排序後第一支影片為基準，其他影片等比縮放並補黑邊，保留各段第一條音軌，無聲影片會加入靜音。
+- 合併及錄影皆可選 100%、80%、60%、50% 或 40% 的輸出解析度，輸出寬高會取最接近的偶數。
 
 ### 播放清單與播放操作
 

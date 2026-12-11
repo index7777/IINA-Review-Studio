@@ -51,6 +51,7 @@ class PlayerFeatures:
         settings_menu=self.menuBar().addMenu('設定');action=QAction('自訂快捷鍵',self);action.triggered.connect(self.shortcut_dialog);settings_menu.addAction(action)
 
         toolbar=self.addToolBar('播放控制');toolbar.setMovable(False)
+        self.playback_toolbar=toolbar
         for title,fn in [('上一片',lambda:self.change_video(-1)),('倒退 5 秒',lambda:self.seek_relative(-5000)),
                          ('快進 5 秒',lambda:self.seek_relative(5000)),('下一片',lambda:self.change_video(1))]:
             action=QAction(title,self);action.triggered.connect(fn);toolbar.addAction(action)
