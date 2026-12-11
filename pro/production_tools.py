@@ -194,7 +194,7 @@ class ProductionTools:
             speed.addAction(f'{value:g} 倍', lambda rate=value: self.player.setPlaybackRate(rate))
         menu.addSeparator()
         menu.addAction(self.playlist_dock.toggleViewAction())
-        self.review_panel_toggle=menu.addAction('審片面板', self.toggle_work_panel)
+        self.review_panel_toggle=menu.addAction('審片模式', self.toggle_review_mode)
         self.review_panel_toggle.setCheckable(True)
         more.setMenu(menu)
         for label in (self.clock, self.duration_clock):
@@ -202,15 +202,12 @@ class ProductionTools:
             label.setObjectName('transportTime')
             bar.text(label, 27)
         self.slider.setParent(bar)
-        self.slider.setFixedHeight(40)
         self.clock.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.duration_clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bar.bottom.addWidget(self.clock)
         bar.bottom.addWidget(self.slider, 1)
         bar.bottom.addWidget(self.duration_clock)
         bar.reposition()
-        self.work_panel.hide()
-        self.work_sizes = [560, 190]
         export_menu = self.menuBar().addMenu('輸出')
         export_menu.addAction('合併影片', self.show_merge_dialog)
         self.recorder = None
@@ -235,21 +232,6 @@ class ProductionTools:
         self.recorder.durationChanged.connect(self.record_duration_changed)
         self.recorder.errorOccurred.connect(lambda _, message: self.recording_error(message))
         self.window_capture.errorOccurred.connect(lambda _, message: self.recording_error(message))
-
-    def toggle_work_panel(self):
-        if self.work_panel.isHidden():
-            self.show_work_panel()
-            self.begin_review()
-        else:
-            self.work_sizes = self.work_split.sizes()
-            self.work_panel.hide()
-            self.review_panel_toggle.setChecked(False)
-
-    def show_work_panel(self):
-        if self.work_panel.isHidden():
-            self.work_panel.show()
-            self.work_split.setSizes(self.work_sizes)
-        self.review_panel_toggle.setChecked(True)
 
     def selected_media(self):
         return [self.playlist_paths[row] for row in sorted(

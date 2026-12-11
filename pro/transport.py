@@ -9,7 +9,7 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QSlider, QToolButton, QVBoxLayout, QWidget
 
 REF_WIDTH = 995
-REF_HEIGHT = 217
+REF_HEIGHT = 182
 WHITE = QColor(255, 255, 255, 235)
 RECORD_RED = QColor('#ff3b30')
 PAUSED_AMBER = QColor('#ffb340')
@@ -77,6 +77,72 @@ def glyph(name, width, height, color=WHITE):
             pencil.lineTo(10, 90); pencil.lineTo(14, 64); pencil.closeSubpath()
             p.drawPath(pencil)
             p.drawLine(QPointF(56, 22), QPointF(78, 44))
+        thin = QPen(fill, 7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        if name in ('frame_back', 'frame_forward'):
+            p.save()
+            if name == 'frame_back':
+                p.translate(100, 0); p.scale(-1, 1)
+            p.setPen(rounded); p.setBrush(fill)
+            tri = QPainterPath(); tri.moveTo(14, 16); tri.lineTo(64, 50); tri.lineTo(14, 84); tri.closeSubpath()
+            p.drawPath(tri)
+            p.drawRoundedRect(QRectF(74, 14, 12, 72), 3, 3)
+            p.restore()
+        elif name == 'pen':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            curve = QPainterPath(); curve.moveTo(10, 70)
+            curve.cubicTo(30, 20, 50, 90, 70, 40); curve.cubicTo(78, 22, 86, 26, 90, 30)
+            p.drawPath(curve)
+        elif name == 'arrow':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawLine(QPointF(16, 84), QPointF(82, 18))
+            p.drawPolyline([QPointF(44, 18), QPointF(82, 18), QPointF(82, 56)])
+        elif name == 'circle':
+            p.setPen(thin); p.setBrush(Qt.NoBrush); p.drawEllipse(QRectF(12, 12, 76, 76))
+        elif name == 'rect':
+            p.setPen(thin); p.setBrush(Qt.NoBrush); p.drawRoundedRect(QRectF(12, 20, 76, 60), 6, 6)
+        elif name == 'text':
+            p.setPen(QPen(fill, 11, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawLine(QPointF(16, 18), QPointF(84, 18)); p.drawLine(QPointF(50, 18), QPointF(50, 86))
+        elif name == 'eraser':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            body = QPainterPath(); body.moveTo(40, 86); body.lineTo(10, 56); body.lineTo(56, 10)
+            body.lineTo(90, 44); body.lineTo(48, 86); body.closeSubpath(); p.drawPath(body)
+            p.drawLine(QPointF(30, 36), QPointF(70, 76)); p.drawLine(QPointF(48, 88), QPointF(92, 88))
+        elif name in ('undo', 'redo'):
+            p.save()
+            if name == 'redo':
+                p.translate(100, 0); p.scale(-1, 1)
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            hook = QPainterPath(); hook.moveTo(22, 40); hook.lineTo(66, 40)
+            hook.cubicTo(96, 40, 96, 84, 66, 84); hook.lineTo(36, 84)
+            p.drawPath(hook)
+            p.drawPolyline([QPointF(40, 20), QPointF(20, 40), QPointF(40, 60)])
+            p.restore()
+        elif name == 'clear':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawLine(QPointF(12, 24), QPointF(88, 24)); p.drawLine(QPointF(38, 24), QPointF(42, 10))
+            p.drawLine(QPointF(42, 10), QPointF(58, 10)); p.drawLine(QPointF(58, 10), QPointF(62, 24))
+            p.drawPolyline([QPointF(22, 24), QPointF(28, 90), QPointF(72, 90), QPointF(78, 24)])
+            p.drawLine(QPointF(42, 40), QPointF(42, 74)); p.drawLine(QPointF(58, 40), QPointF(58, 74))
+        elif name == 'history':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QRectF(12, 12, 76, 76))
+            p.drawPolyline([QPointF(50, 28), QPointF(50, 52), QPointF(68, 62)])
+        elif name == 'close':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawLine(QPointF(24, 24), QPointF(76, 76)); p.drawLine(QPointF(76, 24), QPointF(24, 76))
+        elif name in ('undock', 'dock'):
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(10, 30, 56, 56), 8, 8)
+            if name == 'undock':
+                p.drawPolyline([QPointF(56, 14), QPointF(86, 14), QPointF(86, 44)])
+                p.drawLine(QPointF(86, 14), QPointF(52, 48))
+            else:
+                p.drawPolyline([QPointF(30, 46), QPointF(30, 66), QPointF(50, 66)])
+                p.drawLine(QPointF(30, 66), QPointF(80, 16))
+        elif name == 'swatch':
+            p.setPen(QPen(QColor(255, 255, 255, 220), 6)); p.setBrush(fill)
+            p.drawEllipse(QRectF(12, 12, 76, 76))
     pixmap.setDevicePixelRatio(ratio)
     return QIcon(pixmap)
 
@@ -168,7 +234,18 @@ class TransportOverlay(QWidget):
         self.wake()
         super().leaveEvent(event)
 
+    def suspend(self, suspended):
+        self.suspended = suspended
+        self.hide_timer.stop()
+        self.setVisible(not suspended)
+        if not suspended:
+            self.scale = 0
+            self.reposition()
+            self.raise_()
+
     def wake(self):
+        if getattr(self, 'suspended', False):
+            return
         if self.isHidden():
             self.show()
             self.raise_()
@@ -181,8 +258,8 @@ class TransportOverlay(QWidget):
 
     def reposition(self):
         cw, ch = self.canvas.width(), self.canvas.height()
-        width = min(cw * 0.74, ch * 0.34 * REF_WIDTH / REF_HEIGHT, 860)
-        width = max(420, min(width, cw - 16))
+        width = min(cw * 0.74, ch * 0.30 * REF_WIDTH / REF_HEIGHT, 560)
+        width = max(380, min(width, cw - 16))
         scale = width / REF_WIDTH
         if abs(scale - self.scale) > 0.005:
             self.apply_scale(scale)
@@ -195,8 +272,8 @@ class TransportOverlay(QWidget):
     def apply_scale(self, s):
         self.scale = s
         u = lambda value: max(1, round(value * s))
-        self.root.setContentsMargins(u(46), u(36), u(46), u(30))
-        self.root.setSpacing(u(28))
+        self.root.setContentsMargins(u(46), u(24), u(46), u(20))
+        self.root.setSpacing(u(14))
         self.center.setSpacing(u(34))
         self.left.setSpacing(u(12))
         self.right.setSpacing(u(14))
@@ -208,7 +285,10 @@ class TransportOverlay(QWidget):
                 widget.setIconSize(QSize(u(gw), u(gh)))
                 widget.setIcon(glyph(glyph_name, gw * s, gh * s, color))
         for side in (self.left_box, self.right_box):
-            side.setFixedSize(u(330), u(64))
+            side.setFixedSize(u(330), u(72))
+        for slider in self.findChildren(QSlider):
+            if slider.objectName() != 'volumeSlider':
+                slider.setFixedHeight(u(44))
         for label, px in self.texts:
             font = label.font()
             font.setPixelSize(u(px))
@@ -237,7 +317,7 @@ class TransportOverlay(QWidget):
     def paintEvent(self, event):
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
-            radius = 40 * self.scale
+            radius = 34 * self.scale
             rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
             p.setPen(QPen(QColor(255, 255, 255, 30), 1))
             p.setBrush(QColor(44, 40, 48, 205))

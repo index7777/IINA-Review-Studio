@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication, QAbstractItemView, QAbstractSpinBox, QComboBox, QDialog, QDialogButtonBox,
     QDockWidget, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
     QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QToolButton, QVBoxLayout, QWidget,
 )
 
 
@@ -52,6 +52,39 @@ class PlaylistWidget(QListWidget):
         event.accept()
 
 
+def dock_title_bar(dock, title):
+    """Roomy title bar with large float / collapse buttons."""
+    from transport import glyph
+    bar = QWidget(dock); bar.setObjectName('dockTitle')
+    row = QHBoxLayout(bar); row.setContentsMargins(10, 4, 4, 4); row.setSpacing(2)
+    label = QLabel(title, bar); label.setObjectName('dockTitleText'); row.addWidget(label, 1)
+
+    def button(tip, name, callback):
+        b = QToolButton(bar); b.setObjectName('dockTitleButton')
+        b.setToolTip(tip); b.setAccessibleName(tip); b.setAutoRaise(True)
+        b.setFixedSize(28, 28); b.setIconSize(QSize(16, 16)); b.setFocusPolicy(Qt.NoFocus)
+        b.setIcon(glyph(name, 16, 16, QColor('#c9ccd3'))); b.clicked.connect(callback)
+        row.addWidget(b); return b
+
+    float_button = button('分離成獨立視窗', 'undock', lambda: dock.setFloating(not dock.isFloating()))
+
+    def floating(state):
+        tip = '停靠回主視窗' if state else '分離成獨立視窗'
+        float_button.setToolTip(tip); float_button.setAccessibleName(tip)
+        float_button.setIcon(glyph('dock' if state else 'undock', 16, 16, QColor('#c9ccd3')))
+    dock.topLevelChanged.connect(floating)
+    button('收起' + title, 'close', dock.hide)
+    bar.setStyleSheet("""
+        QWidget#dockTitle { background: #1b1d23; }
+        QLabel#dockTitleText { color: #c9ccd3; font-size: 13px; font-weight: 600; background: transparent; }
+        QToolButton#dockTitleButton { background: transparent; border: none; border-radius: 6px; }
+        QToolButton#dockTitleButton:hover { background: #2e323c; }
+        QToolButton#dockTitleButton:pressed { background: #3b3d45; }
+    """)
+    dock.setTitleBarWidget(bar)
+    return bar
+
+
 class PlayerFeatures:
     video_extensions={'.mov','.mp4','.m4v','.mkv','.avi','.mxf','.webm','.wmv','.mpg','.mpeg','.mts','.m2ts','.ts','.flv','.vob','.ogv'}
     video_filter='影片 ('+' '.join('*'+ext for ext in sorted(video_extensions))+');;所有檔案 (*)'
@@ -78,6 +111,7 @@ class PlayerFeatures:
         layout.addWidget(self.playlist_list)
         remove=QPushButton('移除選取項目');remove.clicked.connect(self.remove_selected_media);layout.addWidget(remove)
         self.playlist_dock.setWidget(panel);self.addDockWidget(Qt.LeftDockWidgetArea,self.playlist_dock)
+        dock_title_bar(self.playlist_dock,'播放清單');dock_title_bar(self.history_dock,'修改紀錄')
         self.resizeDocks([self.playlist_dock], [245], Qt.Horizontal)
         visible=str(self.settings.value('player/playlist_visible','true')).lower()=='true'
         self.playlist_dock.setVisible(visible)
@@ -168,7 +202,7 @@ class PlayerFeatures:
     def refresh_playlist(self):
         for i in range(self.playlist_list.count()):
             item=self.playlist_list.item(i);font=item.font();font.setBold(i==self.playlist_index);item.setFont(font)
-            item.setForeground(QColor('#8db8ef') if i==self.playlist_index else QColor('#e6e9ef'))
+            item.setForeground(QColor('#ffffff') if i==self.playlist_index else QColor('#c9ccd3'))
         if self.playlist_index>=0:self.playlist_list.setCurrentRow(self.playlist_index)
 
     def add_media(self,paths,play=False):

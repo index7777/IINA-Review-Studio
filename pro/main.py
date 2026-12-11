@@ -10,6 +10,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 from transport import TransportOverlay
+from review_dock import ReviewDock
 
 APP_VERSION = '1.2.4'
 ASSETS = Path(__file__).resolve().parent / 'assets'
@@ -155,7 +156,7 @@ class Canvas(QWidget):
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
-class Studio(ProductionTools,PlayerFeatures,QMainWindow):
+class Studio(ReviewDock,ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION} by cheer');self.resize(1100,800)
         self.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
@@ -188,18 +189,6 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         surface.addWidget(self.canvas,1)
         self.transport=TransportOverlay(self.canvas,self.player)
         self.work_panel=QWidget();self.work_panel.setObjectName('reviewPanel')
-        review=QVBoxLayout(self.work_panel);review.setContentsMargins(12,8,12,10)
-        bar=QHBoxLayout();review.addLayout(bar)
-        def btn(row,title,fn):
-            b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b);return b
-        bar.addWidget(QLabel('審片標註'));tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
-        btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
-        btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
-        bar.addStretch(1);btn(bar,'歷史紀錄',self.history)
-        review.addWidget(self.note,1);bottom=QHBoxLayout();review.addLayout(bottom)
-        self.path.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        bottom.addWidget(self.path,1);btn(bottom,'專案資料夾',self.choose)
-        btn(bottom,'儲存修改紀錄',self.save).setObjectName('primaryAction')
         self.work_split=QSplitter(Qt.Vertical)
         self.work_split.setHandleWidth(8);self.work_split.setChildrenCollapsible(False)
         self.work_split.addWidget(self.player_surface);self.work_split.addWidget(self.work_panel)
@@ -213,18 +202,21 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.history_dock.hide()
         self.setup_player_features()
         self.setup_production_tools()
+        self.setup_review_dock()
         self.setStyleSheet("""
             QWidget { background: #15171c; color: #ecedf1; font-size: 13px; }
             QMenuBar { background: #15171c; color: #dfe2e8; font-size: 14px; padding: 3px 6px; }
             QMenuBar::item { background: transparent; color: #dfe2e8; padding: 6px 12px; border-radius: 6px; }
             QMenuBar::item:selected { background: #2e323c; color: #ffffff; }
-            QMenuBar::item:pressed { background: #d8342b; color: #ffffff; }
-            QMenu { background: #22252c; color: #eceef2; font-size: 14px; border: 1px solid #3a3e48; padding: 6px; }
-            QMenu::item { background: transparent; color: #eceef2; padding: 8px 30px 8px 16px; border-radius: 6px; }
-            QMenu::item:selected { background: #d8342b; color: #ffffff; }
+            QMenuBar::item:pressed { background: #3b3d45; color: #ffffff; }
+            QMenu { background: #2a2b30; color: #ececef; font-size: 14px; border: 1px solid #3d3f47; border-radius: 10px; padding: 5px; }
+            QMenu::item { background: transparent; color: #ececef; padding: 7px 30px 7px 14px; margin: 1px 0; border-radius: 6px; }
+            QMenu::item:selected { background: #3b3d45; color: #ffffff; }
             QMenu::item:disabled { color: #6c7280; }
-            QMenu::separator { height: 1px; background: #3a3e48; margin: 6px 10px; }
-            QMenu::indicator { width: 14px; height: 14px; left: 4px; }
+            QMenu::separator { height: 1px; background: #3d3f47; margin: 5px 8px; }
+            QMenu::indicator { width: 14px; height: 14px; left: 6px; }
+            QMenu::right-arrow { width: 10px; height: 10px; right: 8px; }
+            QToolTip { background: #2a2b30; color: #ececef; border: 1px solid #3d3f47; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
             QWidget#reviewPanel, QDockWidget { background: #202229; }
             QWidget#reviewPanel { border-radius: 9px; }
             QDockWidget::title { background: #22242b; padding: 6px; }
@@ -235,9 +227,18 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             QToolButton:hover { background: #354153; }
             QToolButton:checked { background: #304666; }
             QToolButton:disabled { color: #687586; }
-            QListWidget { background: #1d1f26; border: 0; outline: none; }
-            QListWidget::item { padding: 6px; border-radius: 5px; }
-            QListWidget::item:selected { background: #304666; }
+            QListWidget { background: #1b1d23; border: 0; outline: none; padding: 4px; }
+            QListWidget::item { padding: 6px 8px; border-radius: 7px; color: #c9ccd3; }
+            QListWidget::item:hover { background: #262930; }
+            QListWidget::item:selected { background: #31353e; color: #ffffff; }
+            QScrollBar:vertical { background: transparent; width: 10px; margin: 2px 1px 2px 0; }
+            QScrollBar::handle:vertical { background: #3f434c; min-height: 36px; border-radius: 4px; margin: 0 2px; }
+            QScrollBar::handle:vertical:hover { background: #5a5f6b; }
+            QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 2px 1px 2px; }
+            QScrollBar::handle:horizontal { background: #3f434c; min-width: 36px; border-radius: 4px; margin: 2px 0; }
+            QScrollBar::handle:horizontal:hover { background: #5a5f6b; }
+            QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+            QScrollBar::add-page, QScrollBar::sub-page { background: none; }
             QPushButton { background: #30323b; border: 1px solid #393c47; border-radius: 7px; padding: 6px 10px; }
             QPushButton:hover { background: #3b3e49; }
             QPushButton:pressed { background: #26374b; }
@@ -247,6 +248,10 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             QSlider::handle:horizontal { background: #edf0f5; width: 12px; margin: -4px 0; border-radius: 6px; }
         """)
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
+        # Rounded popup menus: frameless + translucent so the corners are clean.
+        for menu in self.findChildren(QMenu):
+            menu.setWindowFlags(menu.windowFlags()|Qt.FramelessWindowHint|Qt.NoDropShadowWindowHint)
+            menu.setAttribute(Qt.WA_TranslucentBackground)
     def open(self):
         paths,_=QFileDialog.getOpenFileNames(self,'開啟影片（可多選）','',self.video_filter)
         if paths:self.add_media(paths,play=True)
@@ -367,7 +372,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             self.reviewing=False;self.clear();self.player.play();self.canvas.setFocus();self.position(self.player.position())
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
-        self.show_work_panel()
+        self.enter_review_mode()
         self.player.pause();self.reviewing=True;self.canvas.setFocus();self.position(round(self.frame_ms))
     def color(self):
         c=QColorDialog.getColor(self.canvas.color,self)
