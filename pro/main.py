@@ -5,11 +5,31 @@ from fractions import Fraction
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 
-APP_VERSION = '1.2.0'
+APP_VERSION = '1.2.1'
+
+
+def cheer_logo():
+    logo_path = Path(__file__).resolve().parent / 'assets' / 'cheer.svg'
+    svg = QSvgRenderer(str(logo_path))
+    label = QLabel()
+    label.setAccessibleName('Cheer Digit Art')
+    label.setToolTip('Cheer Digit Art')
+    if svg.isValid():
+        width = 138
+        height = round(width * svg.viewBoxF().height() / svg.viewBoxF().width())
+        ratio = label.devicePixelRatioF()
+        pixmap = QPixmap(round(width * ratio), round(height * ratio))
+        pixmap.fill(Qt.transparent)
+        with QPainter(pixmap) as painter:
+            svg.render(painter)
+        pixmap.setDevicePixelRatio(ratio)
+        label.setPixmap(pixmap)
+    return label
 
 class Canvas(QWidget):
     def __init__(self):
@@ -139,9 +159,14 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)))
         self.player.positionChanged.connect(self.position)
         w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w)
-        v.setContentsMargins(12,8,12,8)
+        v.setContentsMargins(14,10,14,10)
+        v.setSpacing(8)
         header=QHBoxLayout()
+        self.brand_logo=cheer_logo()
+        header.addWidget(self.brand_logo)
+        header.addSpacing(8)
         self.media_name=QLabel('尚未開啟影片');self.media_name.setObjectName('mediaName')
+        self.media_name.setTextFormat(Qt.PlainText)
         self.media_name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         header.addWidget(self.media_name,1);v.addLayout(header)
         self.player_surface=QWidget()
@@ -185,26 +210,33 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.setup_player_features()
         self.setup_production_tools()
         self.setStyleSheet("""
-            QWidget { background: #141820; color: #e6e9ef; font-size: 13px; }
-            QWidget#transport, QWidget#reviewPanel, QDockWidget { background: #1c222d; }
-            QWidget#transport { border-radius: 12px; }
-            QWidget#recordingPanel { background: #252d3b; border-radius: 8px; }
-            QDockWidget::title { background: #252d3b; padding: 6px; }
-            QLabel#mediaName { font-size: 17px; font-weight: 650; }
-            QPushButton#primaryAction, QToolButton#playControl { background: #8db8ef; color: #131c2a; }
+            QWidget { background: #15171c; color: #ecedf1; font-size: 13px; }
+            QMenuBar { background: #15171c; }
+            QMenu { background: #24262d; border: 1px solid #363943; padding: 4px; }
+            QMenu::item { padding: 6px 22px; border-radius: 4px; }
+            QMenu::item:selected { background: #3c424f; }
+            QWidget#transport, QWidget#reviewPanel, QDockWidget { background: #202229; }
+            QWidget#transport { border: 1px solid #30323b; border-radius: 14px; }
+            QWidget#reviewPanel { border-radius: 9px; }
+            QWidget#recordingPanel { background: #2a2c34; border-radius: 8px; }
+            QDockWidget::title { background: #22242b; padding: 6px; }
+            QLabel#mediaName { color: #d7dae2; font-size: 14px; font-weight: 600; }
+            QPushButton#primaryAction, QToolButton#playControl { background: #e4e7ed; color: #17191f; }
+            QToolButton#playControl:hover, QPushButton#primaryAction:hover { background: #ffffff; }
             QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
             QToolButton:hover { background: #354153; }
             QToolButton:checked { background: #304666; }
             QToolButton:disabled { color: #687586; }
-            QListWidget { background: #1c222d; border: 0; outline: none; }
+            QListWidget { background: #1d1f26; border: 0; outline: none; }
             QListWidget::item { padding: 6px; border-radius: 5px; }
             QListWidget::item:selected { background: #304666; }
-            QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
-            QPushButton:hover { background: #46566b; }
+            QPushButton { background: #30323b; border: 1px solid #393c47; border-radius: 7px; padding: 6px 10px; }
+            QPushButton:hover { background: #3b3e49; }
             QPushButton:pressed { background: #26374b; }
             QPlainTextEdit, QComboBox, QSpinBox { background: #151a21; border: 1px solid #505b69; border-radius: 4px; padding: 5px; }
-            QSlider::groove:horizontal { height: 6px; background: #46505d; border-radius: 3px; }
-            QSlider::handle:horizontal { background: #8db8ef; width: 14px; margin: -5px 0; border-radius: 7px; }
+            QSlider::groove:horizontal { height: 4px; background: #444750; border-radius: 2px; }
+            QSlider::sub-page:horizontal { background: #a6adb9; border-radius: 2px; }
+            QSlider::handle:horizontal { background: #edf0f5; width: 12px; margin: -4px 0; border-radius: 6px; }
         """)
         for time_label in (self.clock,self.duration_clock):
             time_label.setStyleSheet("background: transparent; font-family: monospace; color: #b4c3d7;")
@@ -387,6 +419,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()
     if '--smoke-test' in sys.argv:
+        assert not w.brand_logo.pixmap().isNull(), 'Cheer logo missing from bundle'
         import subprocess
         from imageio_ffmpeg import get_ffmpeg_exe
         subprocess.run([get_ffmpeg_exe(), '-version'], check=True,

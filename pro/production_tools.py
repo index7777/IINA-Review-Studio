@@ -209,7 +209,8 @@ class ProductionTools:
         recording_row.setContentsMargins(8,3,3,3)
         recording_row.setSpacing(5)
         row.addWidget(recording_panel)
-        self.record_indicator = QLabel('●')
+        self.record_indicator = QLabel()
+        self.record_indicator.setFixedSize(8,8)
         recording_row.addWidget(self.record_indicator)
         self.record_elapsed = QLabel('00:00')
         recording_row.addWidget(self.record_elapsed)
@@ -457,9 +458,10 @@ class ProductionTools:
         self.record_pause_action.setIcon(transport_icon(
             self.style(), QStyle.SP_MediaPlay if paused else QStyle.SP_MediaPause))
         self.record_elapsed.setVisible(active)
+        self.record_elapsed.setStyleSheet('background:transparent; font-family:monospace;')
         color = '#ffbe55' if paused else '#ff5454' if active else '#89919c'
         label = '錄影已暫停' if paused else '錄影中' if active else '未錄影'
-        self.record_indicator.setStyleSheet(f'color: {color}; font-size: 18px;')
+        self.record_indicator.setStyleSheet(f'background: {color}; border-radius: 4px;')
         self.record_indicator.setToolTip(label)
         self.record_indicator.setAccessibleName(label)
         if active:
