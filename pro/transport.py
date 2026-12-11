@@ -140,6 +140,19 @@ def glyph(name, width, height, color=WHITE):
             else:
                 p.drawPolyline([QPointF(30, 46), QPointF(30, 66), QPointF(50, 66)])
                 p.drawLine(QPointF(30, 66), QPointF(80, 16))
+        elif name == 'folder':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            shape = QPainterPath(); shape.moveTo(10, 30); shape.lineTo(10, 82); shape.lineTo(90, 82)
+            shape.lineTo(90, 34); shape.lineTo(48, 34); shape.lineTo(40, 22); shape.lineTo(10, 22); shape.closeSubpath()
+            p.drawPath(shape)
+        elif name == 'save':
+            p.setPen(thin); p.setBrush(Qt.NoBrush)
+            p.drawLine(QPointF(50, 10), QPointF(50, 62))
+            p.drawPolyline([QPointF(30, 44), QPointF(50, 64), QPointF(70, 44)])
+            p.drawPolyline([QPointF(12, 60), QPointF(12, 88), QPointF(88, 88), QPointF(88, 60)])
+        elif name == 'done':
+            p.setPen(QPen(fill, 9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.setBrush(Qt.NoBrush)
+            p.drawPolyline([QPointF(14, 52), QPointF(40, 78), QPointF(88, 24)])
         elif name == 'swatch':
             p.setPen(QPen(QColor(255, 255, 255, 220), 6)); p.setBrush(fill)
             p.drawEllipse(QRectF(12, 12, 76, 76))

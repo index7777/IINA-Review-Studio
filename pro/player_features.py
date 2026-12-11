@@ -95,7 +95,10 @@ class PlayerFeatures:
         'toggle':('播放／暫停','Space'), 'review':('開始審片','N'),
         'seek_back':('倒退 5 秒','Shift+Left'), 'seek_forward':('快進 5 秒','Shift+Right'),
         'previous_video':('上一片','PgUp'), 'next_video':('下一片','PgDown'),
+        'save_review':('儲存修改紀錄','Ctrl+S'),
     }
+    # Shortcuts with Ctrl/Alt/Cmd that stay active while typing a note.
+    typing_shortcuts={'save_review'}
 
     def setup_player_features(self):
         self.playlist_paths=[];self.playlist_index=-1;self.shortcuts={}
@@ -158,17 +161,24 @@ class PlayerFeatures:
         callbacks={'record':self.toggle_recording,'record_pause':self.toggle_record_pause,
                    'previous_frame':lambda:self.step(-1),'next_frame':lambda:self.step(1),'toggle':self.toggle,'review':self.begin_review,
                    'seek_back':lambda:self.seek_relative(-5000),'seek_forward':lambda:self.seek_relative(5000),
-                   'previous_video':lambda:self.change_video(-1),'next_video':lambda:self.change_video(1)}
+                   'previous_video':lambda:self.change_video(-1),'next_video':lambda:self.change_video(1),
+                   'save_review':self.save}
         self.shortcuts={}
         for name,sequence in sequences.items():
             shortcut=QShortcut(sequence,self);shortcut.setContext(Qt.WindowShortcut);shortcut.activated.connect(callbacks[name]);self.shortcuts[name]=shortcut
         if persist:self.settings.setValue('player/shortcuts',json.dumps(bindings))
         self.update_shortcut_state()
+        if hasattr(self,'update_save_tip'):self.update_save_tip()
 
     def update_shortcut_state(self,*args):
         focus=QApplication.focusWidget()
         editing=isinstance(focus,(QLineEdit,QPlainTextEdit,QTextEdit,QAbstractSpinBox,QComboBox,QKeySequenceEdit))
-        for shortcut in self.shortcuts.values():shortcut.setEnabled(not editing and not shortcut.key().isEmpty())
+        modifiers=Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier
+        for name,shortcut in self.shortcuts.items():
+            key=shortcut.key()
+            typing_ok=(name in self.typing_shortcuts and not key.isEmpty()
+                       and bool(key[0].keyboardModifiers()&modifiers))
+            shortcut.setEnabled(not key.isEmpty() and (not editing or typing_ok))
 
     def shortcut_dialog(self):
         dialog=QDialog(self);dialog.setWindowTitle('自訂快捷鍵');layout=QVBoxLayout(dialog);form=QFormLayout();layout.addLayout(form)

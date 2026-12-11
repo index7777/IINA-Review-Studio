@@ -3,12 +3,12 @@
 Entering review hides the floating transport and moves the timeline into
 this dock, so nothing covers the frame being marked up.
 """
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics
+from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QKeySequence
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QButtonGroup, QHBoxLayout, QPushButton, QSlider, QSpinBox, QToolButton,
-    QVBoxLayout, QFrame, QSizePolicy,
+    QVBoxLayout, QFrame, QSizePolicy, QWidget,
 )
 
 from transport import glyph
@@ -65,7 +65,7 @@ class ReviewDock:
             line = QFrame(panel)
             line.setFrameShape(QFrame.VLine)
             line.setFixedSize(9, 20)
-            line.setStyleSheet('color: #3a3e48;')
+            line.setStyleSheet('color: #3a3e48; background: transparent;')
             row.addWidget(line)
 
         tool('倒退 5 秒', 'back', lambda: self.seek_relative(-5000))
@@ -116,46 +116,85 @@ class ReviewDock:
             volume.blockSignals(False)
         self.audio.volumeChanged.connect(follow)
         row.addWidget(volume)
-        row.addStretch(1)
-        tool('修改紀錄', 'history', self.history)
-        finish = QPushButton('結束審片', panel)
-        finish.setObjectName('finishReview')
-        finish.clicked.connect(self.exit_review_mode)
-        row.addSpacing(6)
-        row.addWidget(finish)
+        # Action buttons live in a stretchy box: full labels when there is
+        # room, icon-only when the window gets narrow.
+        self.action_box = QWidget(panel)
+        self.action_box.setObjectName('actionBox')
+        self.action_box.setStyleSheet('QWidget#actionBox { background: transparent; }')
+        actions_row = QHBoxLayout(self.action_box)
+        actions_row.setContentsMargins(8, 0, 0, 0)
+        actions_row.setSpacing(6)
+        actions_row.addStretch(1)
+        self.action_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        row.addWidget(self.action_box, 1)
 
-        notes = QHBoxLayout()
-        notes.setSpacing(8)
-        root.addLayout(notes, 1)
+        def action(label, icon, callback, name=None, color=None):
+            button = QPushButton(label, panel)
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.setIcon(glyph(icon, 14, 14, color or QColor('#e8eaef')))
+            button.setIconSize(QSize(14, 14))
+            if name:
+                button.setObjectName(name)
+            button.clicked.connect(callback)
+            button.label = label
+            return button
+        history = action('修改紀錄', 'history', self.history)
+        folder = action('專案資料夾', 'folder', self.choose)
+        save = action('儲存修改紀錄', 'save', self.save, 'primaryAction', QColor('#17191f'))
+        finish = action('結束審片', 'done', self.exit_review_mode, 'finishReview')
+        self.save_button = save
+        self.dock_actions = (history, folder, save, finish)
+        self.dock_compact = None
+        self.update_save_tip()
+        for button in self.dock_actions:
+            actions_row.addWidget(button)
         self.note.setMaximumHeight(16777215)
         lines = QFontMetrics(self.note.font()).lineSpacing()
         self.note.setMinimumHeight(lines * 2 + 14)
         self.note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        notes.addWidget(self.note, 1)
-        actions = QVBoxLayout()
-        actions.setSpacing(6)
-        folder = QPushButton('專案資料夾', panel)
-        folder.clicked.connect(self.choose)
-        save = QPushButton('儲存修改紀錄', panel)
-        save.setObjectName('primaryAction')
-        save.clicked.connect(self.save)
-        actions.addWidget(folder)
-        actions.addWidget(save)
-        actions.addStretch(1)
-        notes.addLayout(actions)
+        root.addWidget(self.note, 1)
         current = self.path.text()
         self.path = FolderTip(folder)
+        self.dock_full_width = 8 + 4 * 108 + 3 * 6
+        self.action_box.setMinimumWidth(8 + 4 * 32 + 3 * 6)
+        self.set_dock_compact(False)
+        self.action_box.installEventFilter(self)
         self.path.setText(current)
         panel.setStyleSheet("""
             QLabel#transportTime { background: transparent; color: #c3c8d2; font-size: 13px; }
+            QSlider, QLabel { background: transparent; }
+            QPushButton { padding: 0 8px; }
             QToolButton { border-radius: 6px; }
             QToolButton:checked { background: #d8342b; }
             QToolButton:checked:hover { background: #e4463d; }
-            QPushButton#finishReview { background: #3a3e49; border-color: #4a4f5c; padding: 5px 14px; }
+            QPushButton#finishReview { background: #3a3e49; border-color: #4a4f5c; }
             QPushButton#finishReview:hover { background: #4a4f5c; }
         """)
         panel.hide()
         self.work_sizes = None
+
+    def set_dock_compact(self, compact):
+        if compact == self.dock_compact:
+            return
+        self.dock_compact = compact
+        for button in self.dock_actions:
+            button.setText('' if compact else button.label)
+            button.setFixedSize(32 if compact else 108, 30)
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, 'action_box', None) and event.type() == QEvent.Resize:
+            self.set_dock_compact(watched.width() < self.dock_full_width)
+        return super().eventFilter(watched, event)
+
+    def update_save_tip(self):
+        button = getattr(self, 'save_button', None)
+        shortcut = getattr(self, 'shortcuts', {}).get('save_review')
+        if button is None:
+            return
+        key = shortcut.key().toString(QKeySequence.NativeText) if shortcut else ''
+        tip = '儲存修改紀錄' + (f'（{key}）' if key else '')
+        button.setToolTip(tip)
 
     def pick_color(self):
         self.color()

@@ -40,7 +40,40 @@ class Canvas(QWidget):
     def checkpoint(self):
         self.history.append(self.snapshot());self.redo.clear()
     def reset_selection(self):
-        self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False;self.active=None
+        self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False;self.active=None;self.resizing=None
+    def selection_rect(self):
+        if self.selected is None or self.selected>=len(self.marks) or self.marks[self.selected][0]!='文字':return None
+        return self.text_rect(self.marks[self.selected],self.rect_image()).adjusted(-4,-4,4,4)
+    def handle_points(self,box):
+        return [box.topLeft(),box.topRight(),box.bottomRight(),box.bottomLeft()]
+    def hit_handle(self,pos):
+        box=self.selection_rect()
+        if box is None:return None
+        for i,corner in enumerate(self.handle_points(box)):
+            if abs(pos.x()-corner.x())<=8 and abs(pos.y()-corner.y())<=8:return i
+        return None
+    def delete_center(self,box):
+        return QPointF(box.right()+12,box.top()-12)
+    def hit_delete(self,pos):
+        box=self.selection_rect()
+        if box is None:return False
+        c=self.delete_center(box);return math.hypot(pos.x()-c.x(),pos.y()-c.y())<=11
+    def delete_selected(self):
+        if self.selection_rect() is None:return False
+        self.checkpoint();self.marks.pop(self.selected);self.reset_selection();self.unsetCursor();self.update();return True
+    def keyPressEvent(self,e):
+        if e.key() in (Qt.Key_Delete,Qt.Key_Backspace) and self.delete_selected():e.accept();return
+        super().keyPressEvent(e)
+    def resize_text(self,pos):
+        index,anchor_index,anchor,start_width,start_points,start_distance=self.resizing
+        distance=max(1.0,math.hypot(pos.x()-anchor.x(),pos.y()-anchor.y()))
+        width=max(1.0,min(200.0,start_width*distance/start_distance))
+        kind,_,color,_,label=self.marks[index]
+        mark=(kind,[QPointF(v) for v in start_points],color,width,label)
+        r=self.rect_image()
+        corner=self.handle_points(self.text_rect(mark,r).adjusted(-4,-4,4,4))[anchor_index]
+        shift=QPointF((anchor.x()-corner.x())/r.width(),(anchor.y()-corner.y())/r.height())
+        self.marks[index]=(kind,[v+shift for v in start_points],color,width,label)
     def undo_action(self):
         if not self.history and not self.marks:return
         self.redo.append(self.snapshot());self.marks=self.history.pop() if self.history else self.marks[:-1];self.reset_selection();self.update()
@@ -76,10 +109,18 @@ class Canvas(QWidget):
                 for x,y in zip(ps,ps[1:]): p.drawLine(x,y)
     def paintEvent(self,e):
         p=QPainter(self);p.fillRect(self.rect(),Qt.black);p.setRenderHint(QPainter.Antialiasing)
-        if self.image.isNull(): self.paint_splash(p)
+        # Splash only before any video is loaded; switching clips stays black.
+        if self.image.isNull() and getattr(self.window(),'source',None) is None: self.paint_splash(p)
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
-        if self.selected is not None and self.selected<len(self.marks):
-            p.setPen(QPen(QColor('#8db8ef'),1,Qt.DashLine));p.drawRect(self.text_rect(self.marks[self.selected],self.rect_image()).adjusted(-4,-4,4,4))
+        box=self.selection_rect()
+        if box is not None:
+            p.setPen(QPen(QColor('#8db8ef'),1,Qt.DashLine));p.setBrush(Qt.NoBrush);p.drawRect(box)
+            p.setPen(QPen(QColor('#3d7fd9'),1.5));p.setBrush(QColor('#ffffff'))
+            for corner in self.handle_points(box):p.drawRect(QRectF(corner.x()-4,corner.y()-4,8,8))
+            c=self.delete_center(box)
+            p.setPen(QPen(QColor('#ffffff'),1.5));p.setBrush(QColor('#e5484d'));p.drawEllipse(c,9,9)
+            p.setPen(QPen(QColor('#ffffff'),2,Qt.SolidLine,Qt.RoundCap))
+            p.drawLine(c+QPointF(-3.5,-3.5),c+QPointF(3.5,3.5));p.drawLine(c+QPointF(3.5,-3.5),c+QPointF(-3.5,3.5))
         countdown = getattr(self, 'countdown', 0)
         if countdown:
             font = p.font()
@@ -110,6 +151,15 @@ class Canvas(QWidget):
         p.drawText(QRectF(0,y+size*1.25,self.width(),size*.3),Qt.AlignHCenter|Qt.AlignTop,f'Review Studio Pro  v{APP_VERSION}  by cheer')
     def mousePressEvent(self,e):
         if e.button()!=Qt.LeftButton:return
+        if self.tool=='文字' and self.hit_delete(e.position()):
+            self.delete_selected();return
+        handle=self.hit_handle(e.position()) if self.tool=='文字' else None
+        if handle is not None:
+            index=self.selected;box=self.selection_rect();corners=self.handle_points(box)
+            anchor_index=(handle+2)%4;anchor=QPointF(corners[anchor_index])
+            distance=max(1.0,math.hypot(e.position().x()-anchor.x(),e.position().y()-anchor.y()))
+            self.resizing=(index,anchor_index,anchor,float(self.marks[index][3]),[QPointF(v) for v in self.marks[index][1]],distance)
+            self.drag_changed=False;return
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
         self.window().player.pause();self.window().reviewing=True;self.window().position(round(self.window().frame_ms)); a=self.point(e)
         if self.tool=='橡皮擦':
@@ -136,6 +186,15 @@ class Canvas(QWidget):
             self.checkpoint();self.marks[index]=(kind,pts,color,width,text)
         self.selected=index;self.update()
     def mouseMoveEvent(self,e):
+        if getattr(self,'resizing',None):
+            if not self.drag_changed:self.checkpoint();self.drag_changed=True
+            self.resize_text(e.position());self.update();return
+        if not e.buttons() and self.drag_origin is None and not self.active:
+            handle=self.hit_handle(e.position()) if self.tool=='文字' else None
+            if self.tool=='文字' and self.hit_delete(e.position()):self.setCursor(Qt.PointingHandCursor)
+            elif handle is None:self.unsetCursor()
+            else:self.setCursor(Qt.SizeFDiagCursor if handle in (0,2) else Qt.SizeBDiagCursor)
+            return
         if self.drag_origin is not None and self.selected is not None:
             delta=self.point(e)-self.drag_origin
             if abs(delta.x())+abs(delta.y())<.0001:return
@@ -150,6 +209,8 @@ class Canvas(QWidget):
             self.update()
     def mouseReleaseEvent(self,e):
         if e.button()!=Qt.LeftButton:return
+        if getattr(self,'resizing',None):
+            self.mouseMoveEvent(e);self.resizing=None;self.drag_changed=False;return
         if self.drag_origin is not None:
             self.mouseMoveEvent(e);self.drag_origin=None;self.drag_points=None;return
         if self.active:self.mouseMoveEvent(e);self.checkpoint();self.marks.append(self.active);self.active=None;self.update()

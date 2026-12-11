@@ -295,6 +295,32 @@ class StudioTests(unittest.TestCase):
             QTest.mouseDClick(canvas,Qt.LeftButton,pos=center)
         self.assertEqual(canvas.marks[0][4],'改過的文字\n第二行')
 
+    def test_text_corner_resize_delete_button_and_del_key(self):
+        canvas=self.prepare_text_canvas()
+        self.text_click(canvas,.3,.4,'放大這段')
+        QTest.mouseRelease(canvas,Qt.LeftButton)
+        self.assertEqual(canvas.selected,0)
+        before=canvas.selection_rect();width=canvas.marks[0][3]
+        corner=before.bottomRight().toPoint();end=corner+QPoint(60,30)
+        QTest.mousePress(canvas,Qt.LeftButton,pos=corner)
+        self.assertIsNotNone(canvas.resizing)
+        QTest.mouseMove(canvas,end)
+        QTest.mouseRelease(canvas,Qt.LeftButton,pos=end)
+        after=canvas.selection_rect()
+        self.assertGreater(canvas.marks[0][3],width)
+        self.assertGreater(after.width(),before.width())
+        self.assertAlmostEqual(after.left(),before.left(),delta=1.5)
+        self.assertAlmostEqual(after.top(),before.top(),delta=1.5)
+        self.window.undo();self.assertEqual(canvas.marks[0][3],width)
+        canvas.selected=0;canvas.update()
+        QTest.mousePress(canvas,Qt.LeftButton,pos=canvas.delete_center(canvas.selection_rect()).toPoint())
+        self.assertFalse(canvas.marks)
+        self.window.undo();self.assertEqual(len(canvas.marks),1)
+        canvas.selected=0;canvas.setFocus()
+        QTest.keyClick(canvas,Qt.Key_Delete)
+        self.assertFalse(canvas.marks)
+        self.window.undo();self.assertEqual(canvas.marks[0][4],'放大這段')
+
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()
         self.window.load_source(str(self.video))
