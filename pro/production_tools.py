@@ -5,11 +5,12 @@ from pathlib import Path
 import av
 import imageio_ffmpeg
 from PySide6.QtCore import QSize, QThread, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtMultimedia import (
     QAudioInput, QMediaCaptureSession, QMediaDevices, QMediaFormat, QMediaPlayer,
     QMediaRecorder, QWindowCapture,
 )
+from transport import PAUSED_AMBER, RECORD_RED
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
@@ -19,14 +20,6 @@ from PySide6.QtWidgets import (
 
 def scaled_size(width, height, percent):
     return tuple(max(2, round(value * percent / 200) * 2) for value in (width, height))
-
-
-def transport_icon(style, standard, color='#dce7f4'):
-    pixmap = style.standardIcon(standard).pixmap(QSize(16, 16))
-    with QPainter(pixmap) as painter:
-        painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
-        painter.fillRect(pixmap.rect(), QColor(color))
-    return QIcon(pixmap)
 
 
 def resolution_choices():
@@ -150,63 +143,72 @@ class ProductionTools:
         self.merge_dialog = None
         self.playlist_list.setDragEnabled(True)
         self.playlist_list.setDefaultDropAction(Qt.CopyAction)
-        style = self.style()
-        volume_row = QHBoxLayout()
-        playback_row = QHBoxLayout()
-        options_row = QHBoxLayout()
-        self.transport_row.addLayout(volume_row,0,0,Qt.AlignLeft)
-        self.transport_row.addLayout(playback_row,0,1,Qt.AlignCenter)
-        self.transport_row.addLayout(options_row,0,2,Qt.AlignRight)
-        playback_row.setSpacing(10)
-
-        def control(label, callback, icon, group):
-            button = QToolButton()
-            button.setText(label)
-            button.setToolTip(label)
-            button.setAccessibleName(label)
-            button.setIcon(transport_icon(style, icon))
-            button.clicked.connect(callback)
-            group.addWidget(button)
-            return button
-
-        volume = QSlider(Qt.Horizontal)
+        bar = self.transport
+        mute = bar.button('靜音／取消靜音', lambda: self.audio.setMuted(not self.audio.isMuted()),
+                          'volume', (40, 40), (38, 32), bar.left)
+        self.audio.mutedChanged.connect(
+            lambda muted: bar.set_glyph(mute, 'mute' if muted else 'volume'))
+        volume = QSlider(Qt.Horizontal, bar)
+        volume.setObjectName('volumeSlider')
         volume.setRange(0, 100)
         volume.setValue(round(self.audio.volume() * 100))
-        volume.setFixedWidth(72)
         volume.setAccessibleName('播放音量')
         volume.setToolTip('播放音量')
+        volume.setFocusPolicy(Qt.NoFocus)
         volume.valueChanged.connect(lambda value: self.audio.setVolume(value / 100))
-        mute = control('靜音／取消靜音', lambda: self.audio.setMuted(not self.audio.isMuted()),
-                       QStyle.SP_MediaVolume, volume_row)
-        volume_icon = transport_icon(style, QStyle.SP_MediaVolume)
-        muted_icon = transport_icon(style, QStyle.SP_MediaVolumeMuted)
-        self.audio.mutedChanged.connect(lambda muted: mute.setIcon(muted_icon if muted else volume_icon))
-        volume_row.addWidget(volume)
-        control('倒退 5 秒', lambda: self.seek_relative(-5000), QStyle.SP_MediaSeekBackward, playback_row)
-        play = control('播放／暫停', self.toggle, QStyle.SP_MediaPlay, playback_row)
+        bar.fixed(volume, 170, 36)
+        bar.left.addWidget(volume)
+        back = bar.button('倒退 5 秒', lambda: self.seek_relative(-5000),
+                          'back', (64, 52), (50, 31), bar.center)
+        play = bar.button('播放／暫停', self.toggle, 'play', (70, 70), (52, 58), bar.center)
         play.setObjectName('playControl')
-        play.setMinimumSize(42, 34)
-        play_icon = transport_icon(style, QStyle.SP_MediaPlay, '#131c2a')
-        pause_icon = transport_icon(style, QStyle.SP_MediaPause, '#131c2a')
-        play.setIcon(play_icon)
-        self.player.playbackStateChanged.connect(lambda state: play.setIcon(
-            pause_icon if state == QMediaPlayer.PlayingState else play_icon))
-        control('快進 5 秒', lambda: self.seek_relative(5000), QStyle.SP_MediaSeekForward, playback_row)
-        more = QToolButton()
-        more.setText('更多')
-        more.setToolTip('播放選項')
+        self.play_button = play
+        self.player.playbackStateChanged.connect(lambda state: bar.set_glyph(
+            play, 'pause' if state == QMediaPlayer.PlayingState else 'play'))
+        forward = bar.button('快進 5 秒', lambda: self.seek_relative(5000),
+                             'forward', (64, 52), (50, 31), bar.center)
+        back.setObjectName('seekControl')
+        forward.setObjectName('seekControl')
+        self.record_elapsed = QLabel('00:00', bar)
+        self.record_elapsed.setObjectName('recordTime')
+        bar.text(self.record_elapsed, 21)
+        bar.right.addWidget(self.record_elapsed)
+        self.record_action = bar.button('開始錄影', self.toggle_recording,
+                                        'record', (46, 46), (34, 34), bar.right)
+        self.record_action.setObjectName('recordControl')
+        self.record_pause_action = bar.button('暫停錄影', self.toggle_record_pause,
+                                              'pause', (46, 46), (26, 28), bar.right)
+        self.record_pause_action.setObjectName('recordPauseControl')
+        review = bar.button('開始審片（N）', self.begin_review, 'review', (46, 46), (32, 32), bar.right)
+        review.setObjectName('reviewControl')
+        more = bar.button('更多', None, 'more', (46, 46), (30, 30), bar.right)
+        more.setToolTip('更多播放選項')
         more.setPopupMode(QToolButton.InstantPopup)
-        menu = QMenu(more)
+        menu = QMenu(self)
         menu.addAction('上一片', lambda: self.change_video(-1))
         menu.addAction('下一片', lambda: self.change_video(1))
         menu.addAction('上一格', lambda: self.step(-1))
         menu.addAction('下一格', lambda: self.step(1))
+        speed = menu.addMenu('播放速度')
+        for value in (.25, .5, 1, 1.5, 2, 4):
+            speed.addAction(f'{value:g} 倍', lambda rate=value: self.player.setPlaybackRate(rate))
         menu.addSeparator()
         menu.addAction(self.playlist_dock.toggleViewAction())
         self.review_panel_toggle=menu.addAction('審片面板', self.toggle_work_panel)
         self.review_panel_toggle.setCheckable(True)
         more.setMenu(menu)
-        options_row.addWidget(more)
+        for label in (self.clock, self.duration_clock):
+            label.setParent(bar)
+            label.setObjectName('transportTime')
+            bar.text(label, 27)
+        self.slider.setParent(bar)
+        self.slider.setFixedHeight(40)
+        self.clock.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.duration_clock.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        bar.bottom.addWidget(self.clock)
+        bar.bottom.addWidget(self.slider, 1)
+        bar.bottom.addWidget(self.duration_clock)
+        bar.reposition()
         self.work_panel.hide()
         self.work_sizes = [560, 190]
         export_menu = self.menuBar().addMenu('輸出')
@@ -219,25 +221,6 @@ class ProductionTools:
         self.countdown_cancel = QShortcut(QKeySequence('Esc'), self)
         self.countdown_cancel.setEnabled(False)
         self.countdown_cancel.activated.connect(self.cancel_record_countdown)
-        recording_panel = QWidget()
-        recording_panel.setObjectName('recordingPanel')
-        recording_row = QHBoxLayout(recording_panel)
-        recording_row.setContentsMargins(8,3,3,3)
-        recording_row.setSpacing(5)
-        options_row.addWidget(recording_panel)
-        self.record_indicator = QLabel()
-        self.record_indicator.setFixedSize(8,8)
-        recording_row.addWidget(self.record_indicator)
-        self.record_elapsed = QLabel('00:00')
-        recording_row.addWidget(self.record_elapsed)
-        self.record_action = control('開始錄影', self.toggle_recording,
-                                     QStyle.SP_MediaStop, recording_row)
-        self.record_action.setObjectName('recordControl')
-        self.record_pause_action = control('暫停錄影', self.toggle_record_pause,
-                                           QStyle.SP_MediaPause, recording_row)
-        self.record_pause_action.setObjectName('recordPauseControl')
-        self.record_action.setFixedSize(32,30)
-        self.record_pause_action.setFixedSize(32,30)
         self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
@@ -461,34 +444,22 @@ class ProductionTools:
     def record_state_changed(self, state):
         active = state != QMediaRecorder.StoppedState
         paused = state == QMediaRecorder.PausedState
-        self.record_action.setText('停止錄影' if active else '開始錄影')
-        label = self.record_action.text()
-        self.record_action.setToolTip(label)
+        label = '停止錄影' if active else '開始錄影'
+        self.record_action.setText(label)
+        self.record_action.setToolTip(f'{label}（F9）')
         self.record_action.setAccessibleName(label)
-        if active:
-            self.record_action.setIcon(transport_icon(self.style(), QStyle.SP_MediaStop, '#ff8c9b'))
-        else:
-            pixmap = QPixmap(16, 16)
-            pixmap.fill(Qt.transparent)
-            with QPainter(pixmap) as painter:
-                painter.setRenderHint(QPainter.Antialiasing)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor('#ff596d'))
-                painter.drawEllipse(3, 3, 10, 10)
-            self.record_action.setIcon(QIcon(pixmap))
+        self.transport.set_glyph(self.record_action, 'stop' if active else 'record', RECORD_RED)
         self.record_pause_action.setEnabled(active)
+        self.record_pause_action.setVisible(active)
         action = '繼續錄影' if paused else '暫停錄影'
-        self.record_pause_action.setToolTip(action)
+        self.record_pause_action.setText(action)
+        self.record_pause_action.setToolTip(f'{action}（F10）')
         self.record_pause_action.setAccessibleName(action)
-        self.record_pause_action.setIcon(transport_icon(
-            self.style(), QStyle.SP_MediaPlay if paused else QStyle.SP_MediaPause))
+        self.transport.set_glyph(self.record_pause_action, 'play' if paused else 'pause')
+        color = PAUSED_AMBER.name() if paused else RECORD_RED.name()
+        self.record_elapsed.setStyleSheet(f'color: {color};')
+        self.record_elapsed.setToolTip('錄影已暫停' if paused else '錄影中')
         self.record_elapsed.setVisible(active)
-        self.record_elapsed.setStyleSheet('background:transparent; font-family:monospace;')
-        color = '#ffbe55' if paused else '#ff5454' if active else '#89919c'
-        label = '錄影已暫停' if paused else '錄影中' if active else '未錄影'
-        self.record_indicator.setStyleSheet(f'background: {color}; border-radius: 4px;')
-        self.record_indicator.setToolTip(label)
-        self.record_indicator.setAccessibleName(label)
         if not active:
             self.record_elapsed.setText('00:00')
 

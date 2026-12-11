@@ -37,10 +37,10 @@ jobs:
         run: python -m unittest discover -s pro/tests -v
       - if: runner.os == 'macOS'
         run: |
-          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-art.jpg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --name ReviewStudioPro pro/main.py
+          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --name ReviewStudioPro pro/main.py
       - if: runner.os == 'Windows'
         run: |
-          python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-art.jpg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
+          python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
       - name: Verify and smoke test application bundle
         if: runner.os == 'macOS'
         run: |
@@ -65,12 +65,12 @@ jobs:
           mkdir mac-delivery
           ditto dist/ReviewStudioPro.app mac-delivery/ReviewStudioPro.app
           cp pro/Open-Mac-Privacy-Security.webloc mac-delivery/
-          cp pro/Install-macOS.txt mac-delivery/
+          cp pro/Install-macOS.txt pro/assets/review-studio-art.jpg mac-delivery/
           ditto -c -k mac-delivery ReviewStudioPro-mac-arm64.zip
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Copy-Item pro/Install-Windows.txt dist/ReviewStudioPro/
+          Copy-Item -Path pro/Install-Windows.txt,pro/assets/review-studio-art.jpg -Destination dist/ReviewStudioPro/
           Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:

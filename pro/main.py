@@ -3,39 +3,23 @@ from pathlib import Path
 import av
 from fractions import Fraction
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
+from PySide6.QtGui import QFont, QIcon, QPainter, QPainterPath, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
+from transport import TransportOverlay
 
-APP_VERSION = '1.2.3'
+APP_VERSION = '1.2.4'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
-
-def cheer_logo():
-    logo_path = ASSETS / 'cheer.svg'
-    svg = QSvgRenderer(str(logo_path))
-    label = QLabel()
-    label.setAccessibleName('Cheer Digit Art')
-    label.setToolTip('Cheer Digit Art')
-    if svg.isValid():
-        width = 138
-        height = round(width * svg.viewBoxF().height() / svg.viewBoxF().width())
-        ratio = label.devicePixelRatioF()
-        pixmap = QPixmap(round(width * ratio), round(height * ratio))
-        pixmap.fill(Qt.transparent)
-        with QPainter(pixmap) as painter:
-            svg.render(painter)
-        pixmap.setDevicePixelRatio(ratio)
-        label.setPixmap(pixmap)
-    return label
 
 class Canvas(QWidget):
     def __init__(self):
         super().__init__()
-        self.welcome_art = QImage(str(ASSETS / 'review-studio-art.jpg'))
+        self.empty_logo = QSvgRenderer(str(ASSETS / 'cheer.svg'), self)
+        self.empty_icon = QImage(str(ASSETS / 'review-studio-icon.png'))
         self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
         self.history=[];self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False
         self.setToolTip('文字：點空白處新增；拖曳已有文字移動；雙擊文字重新編輯。可加入多段、多行文字。')
@@ -91,11 +75,7 @@ class Canvas(QWidget):
                 for x,y in zip(ps,ps[1:]): p.drawLine(x,y)
     def paintEvent(self,e):
         p=QPainter(self);p.fillRect(self.rect(),Qt.black);p.setRenderHint(QPainter.Antialiasing)
-        if self.image.isNull() and not self.welcome_art.isNull():
-            size = min(self.width(), self.height(), 620)
-            target = QRectF((self.width()-size)/2, (self.height()-size)/2, size, size)
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
-            p.drawImage(target, self.welcome_art)
+        if self.image.isNull(): self.paint_splash(p)
         if not self.image.isNull(): self.draw(p,self.rect_image(),self.marks+([self.active] if self.active else []))
         if self.selected is not None and self.selected<len(self.marks):
             p.setPen(QPen(QColor('#8db8ef'),1,Qt.DashLine));p.drawRect(self.text_rect(self.marks[self.selected],self.rect_image()).adjusted(-4,-4,4,4))
@@ -110,6 +90,23 @@ class Canvas(QWidget):
             digit.translate(center)
             p.strokePath(digit, QPen(QColor(0, 0, 0, 190), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.fillPath(digit, QColor('#f9fafb'))
+    def paint_splash(self,p):
+        # Empty-player splash: app icon beside the Cheer wordmark and product name.
+        size=max(56,min(124,self.height()*.17,self.width()*.13))
+        name=QFont(self.font());name.setBold(True);name.setPixelSize(round(size*.34))
+        name_width=QFontMetricsF(name).horizontalAdvance('Review Studio Pro')
+        logo=self.empty_logo.viewBoxF() if self.empty_logo.isValid() else QRectF(0,0,1,1)
+        logo_height=size*.2;logo_width=logo_height*logo.width()/logo.height()
+        gap=size*.2;total=size+gap+max(name_width,logo_width)
+        x=(self.width()-total)/2;y=(self.height()-size)/2-size*.18
+        if not self.empty_icon.isNull():p.drawImage(QRectF(x-size*.06,y-size*.06,size*1.12,size*1.12),self.empty_icon)
+        text_x=x+size+gap
+        if self.empty_logo.isValid():self.empty_logo.render(p,QRectF(text_x,y+size*.14,logo_width,logo_height))
+        p.setFont(name);p.setPen(QColor('#f4f5f7'))
+        p.drawText(QPointF(text_x,y+size*.8),'Review Studio Pro')
+        info=QFont(self.font());info.setBold(False);info.setPixelSize(max(12,round(size*.13)))
+        p.setFont(info);p.setPen(QColor('#a9adb6'))
+        p.drawText(QRectF(0,y+size*1.25,self.width(),size*.3),Qt.AlignHCenter|Qt.AlignTop,f'Review Studio Pro  v{APP_VERSION}  by cheer')
     def mousePressEvent(self,e):
         if e.button()!=Qt.LeftButton:return
         if self.image.isNull() or not self.rect_image().contains(e.position()): return
@@ -160,7 +157,7 @@ class Canvas(QWidget):
 
 class Studio(ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
-        super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION}');self.resize(1100,800)
+        super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION} by cheer');self.resize(1100,800)
         self.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
@@ -181,28 +178,15 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         v.setContentsMargins(14,10,14,10)
         v.setSpacing(8)
         header=QHBoxLayout()
-        self.brand_logo=cheer_logo()
-        header.addWidget(self.brand_logo)
-        header.addSpacing(8)
         self.media_name=QLabel();self.media_name.setObjectName('mediaName')
         self.media_name.setTextFormat(Qt.PlainText)
         self.media_name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         header.addWidget(self.media_name,1);v.addLayout(header)
+        self.media_name.hide()
         self.player_surface=QWidget()
         surface=QVBoxLayout(self.player_surface);surface.setContentsMargins(0,0,0,0);surface.setSpacing(6)
         surface.addWidget(self.canvas,1)
-        self.transport=QWidget();self.transport.setObjectName('transport')
-        transport=QVBoxLayout(self.transport);transport.setContentsMargins(12,2,12,8)
-        self.transport_row=QGridLayout();transport.addLayout(self.transport_row)
-        self.transport_row.setColumnStretch(0,1)
-        self.transport_row.setColumnStretch(2,1)
-        timeline=QHBoxLayout()
-        timeline.setSpacing(12)
-        timeline.addWidget(self.clock)
-        timeline.addWidget(self.slider,1)
-        timeline.addWidget(self.duration_clock)
-        transport.addLayout(timeline)
-        surface.addWidget(self.transport)
+        self.transport=TransportOverlay(self.canvas,self.player)
         self.work_panel=QWidget();self.work_panel.setObjectName('reviewPanel')
         review=QVBoxLayout(self.work_panel);review.setContentsMargins(12,8,12,10)
         bar=QHBoxLayout();review.addLayout(bar)
@@ -231,18 +215,22 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.setup_production_tools()
         self.setStyleSheet("""
             QWidget { background: #15171c; color: #ecedf1; font-size: 13px; }
-            QMenuBar { background: #15171c; }
-            QMenu { background: #24262d; border: 1px solid #363943; padding: 4px; }
-            QMenu::item { padding: 6px 22px; border-radius: 4px; }
-            QMenu::item:selected { background: #3c424f; }
-            QWidget#transport, QWidget#reviewPanel, QDockWidget { background: #202229; }
-            QWidget#transport { border: 1px solid #30323b; border-radius: 14px; }
+            QMenuBar { background: #15171c; color: #dfe2e8; font-size: 14px; padding: 3px 6px; }
+            QMenuBar::item { background: transparent; color: #dfe2e8; padding: 6px 12px; border-radius: 6px; }
+            QMenuBar::item:selected { background: #2e323c; color: #ffffff; }
+            QMenuBar::item:pressed { background: #d8342b; color: #ffffff; }
+            QMenu { background: #22252c; color: #eceef2; font-size: 14px; border: 1px solid #3a3e48; padding: 6px; }
+            QMenu::item { background: transparent; color: #eceef2; padding: 8px 30px 8px 16px; border-radius: 6px; }
+            QMenu::item:selected { background: #d8342b; color: #ffffff; }
+            QMenu::item:disabled { color: #6c7280; }
+            QMenu::separator { height: 1px; background: #3a3e48; margin: 6px 10px; }
+            QMenu::indicator { width: 14px; height: 14px; left: 4px; }
+            QWidget#reviewPanel, QDockWidget { background: #202229; }
             QWidget#reviewPanel { border-radius: 9px; }
-            QWidget#recordingPanel { background: #2a2c34; border-radius: 8px; }
             QDockWidget::title { background: #22242b; padding: 6px; }
             QLabel#mediaName { color: #d7dae2; font-size: 14px; font-weight: 600; }
-            QPushButton#primaryAction, QToolButton#playControl { background: #e4e7ed; color: #17191f; }
-            QToolButton#playControl:hover, QPushButton#primaryAction:hover { background: #ffffff; }
+            QPushButton#primaryAction { background: #e4e7ed; color: #17191f; }
+            QPushButton#primaryAction:hover { background: #ffffff; }
             QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
             QToolButton:hover { background: #354153; }
             QToolButton:checked { background: #304666; }
@@ -258,8 +246,6 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             QSlider::sub-page:horizontal { background: #a6adb9; border-radius: 2px; }
             QSlider::handle:horizontal { background: #edf0f5; width: 12px; margin: -4px 0; border-radius: 6px; }
         """)
-        for time_label in (self.clock,self.duration_clock):
-            time_label.setStyleSheet("background: transparent; font-family: monospace; color: #b4c3d7;")
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
         paths,_=QFileDialog.getOpenFileNames(self,'開啟影片（可多選）','',self.video_filter)
@@ -283,6 +269,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         if self.exact:n=round(self.frame_ms)
         name=self.source.name if self.source else ''
         self.media_name.setText(name+('  ·  審片' if self.reviewing else ''))
+        self.media_name.setVisible(bool(name))
         self.media_name.setToolTip(name)
         self.clock.setText(self.tc(n))
         self.duration_clock.setText(self.tc(self.player.duration()))
@@ -437,11 +424,18 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.close_player_features()
         self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
-    app=QApplication(sys.argv);w=Studio();w.show()
+    if sys.platform == 'win32':
+        from ctypes import windll
+
+        windll.shell32.SetCurrentProcessExplicitAppUserModelID('Cheer.ReviewStudioPro')
+    app=QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
+    w=Studio()
+    w.show()
     if '--smoke-test' in sys.argv:
-        assert not w.brand_logo.pixmap().isNull(), 'Cheer logo missing from bundle'
+        assert not w.canvas.empty_icon.isNull(), 'Review Studio splash icon missing from bundle'
         assert not w.windowIcon().isNull(), 'Review Studio app icon missing from bundle'
-        assert not w.canvas.welcome_art.isNull(), 'Review Studio artwork missing from bundle'
+        assert w.canvas.empty_logo.isValid(), 'Cheer welcome logo missing from bundle'
         import subprocess
         from imageio_ffmpeg import get_ffmpeg_exe
         subprocess.run([get_ffmpeg_exe(), '-version'], check=True,
