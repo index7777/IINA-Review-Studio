@@ -68,14 +68,17 @@ class PlayerFeatures:
         self.playlist_paths=[];self.playlist_index=-1;self.shortcuts={}
         self.playlist_dock=QDockWidget('播放清單',self)
         panel=QWidget();layout=QVBoxLayout(panel);row=QHBoxLayout();layout.addLayout(row)
-        for title,fn in [('加入影片',self.open),('加入資料夾',self.open_folder),('輸入路徑',self.open_path)]:
+        for title,fn in [('影片',self.open),('資料夾',self.open_folder),('路徑',self.open_path)]:
             button=QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
         self.playlist_list=PlaylistWidget(self);self.playlist_list.setSelectionMode(QListWidget.ExtendedSelection)
         self.playlist_list.itemDoubleClicked.connect(lambda item:self.play_index(self.playlist_list.row(item)))
+        self.playlist_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.playlist_list.setTextElideMode(Qt.ElideMiddle)
+        self.playlist_list.setToolTip('拖入影片或資料夾，雙擊播放')
         layout.addWidget(self.playlist_list)
-        layout.addWidget(QLabel('雙擊播放；可選取多個項目後移除。'))
         remove=QPushButton('移除選取項目');remove.clicked.connect(self.remove_selected_media);layout.addWidget(remove)
         self.playlist_dock.setWidget(panel);self.addDockWidget(Qt.LeftDockWidgetArea,self.playlist_dock)
+        self.resizeDocks([self.playlist_dock], [245], Qt.Horizontal)
         visible=str(self.settings.value('player/playlist_visible','true')).lower()=='true'
         self.playlist_dock.setVisible(visible)
 
@@ -92,12 +95,6 @@ class PlayerFeatures:
         view_menu=self.menuBar().addMenu('檢視');view_menu.addAction(self.playlist_dock.toggleViewAction());view_menu.addAction(self.history_dock.toggleViewAction())
         settings_menu=self.menuBar().addMenu('設定');action=QAction('自訂快捷鍵',self);action.triggered.connect(self.shortcut_dialog);settings_menu.addAction(action)
 
-        toolbar=self.addToolBar('播放控制');toolbar.setMovable(False)
-        self.playback_toolbar=toolbar
-        for title,fn in [('上一片',lambda:self.change_video(-1)),('倒退 5 秒',lambda:self.seek_relative(-5000)),
-                         ('快進 5 秒',lambda:self.seek_relative(5000)),('下一片',lambda:self.change_video(1))]:
-            action=QAction(title,self);action.triggered.connect(fn);toolbar.addAction(action)
-        toolbar.addAction(self.playlist_dock.toggleViewAction())
         self.player.mediaStatusChanged.connect(self.media_finished)
         self.player.playbackRateChanged.connect(lambda value:self.statusBar().showMessage(f'播放速度：{value:g} 倍',2500))
         try:self.apply_shortcuts(self.read_shortcuts(),persist=False)

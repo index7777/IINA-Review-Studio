@@ -9,7 +9,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 
-APP_VERSION = '1.1.1'
+APP_VERSION = '1.2.0'
 
 class Canvas(QWidget):
     def __init__(self):
@@ -126,7 +126,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
-        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('請開啟影片');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
+        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('00:00:00.000 / 00:00:00.000');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
         self.slider=QSlider(Qt.Horizontal)
         self.slider.setTracking(False)
         self.scrub_timer=QTimer(self)
@@ -138,15 +138,38 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.slider.actionTriggered.connect(self.timeline_action)
         self.player.durationChanged.connect(lambda n:self.slider.setMaximum(min(n,2147483647)))
         self.player.positionChanged.connect(self.position)
-        w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w);bar=QHBoxLayout();v.addLayout(bar)
+        w=QWidget();self.setCentralWidget(w);v=QVBoxLayout(w)
+        v.setContentsMargins(12,8,12,8)
+        header=QHBoxLayout()
+        self.media_name=QLabel('尚未開啟影片');self.media_name.setObjectName('mediaName')
+        self.media_name.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        header.addWidget(self.media_name,1);v.addLayout(header)
+        self.player_surface=QWidget()
+        surface=QVBoxLayout(self.player_surface);surface.setContentsMargins(0,0,0,0);surface.setSpacing(6)
+        surface.addWidget(self.canvas,1)
+        self.transport=QWidget();self.transport.setObjectName('transport')
+        transport=QVBoxLayout(self.transport);transport.setContentsMargins(12,2,12,8)
+        transport.addWidget(self.slider)
+        self.transport_row=QHBoxLayout();transport.addLayout(self.transport_row)
+        surface.addWidget(self.transport)
+        self.work_panel=QWidget();self.work_panel.setObjectName('reviewPanel')
+        review=QVBoxLayout(self.work_panel);review.setContentsMargins(12,8,12,10)
+        bar=QHBoxLayout();review.addLayout(bar)
         def btn(row,title,fn):
-            b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b)
-        btn(bar,'開啟影片',self.open);tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
+            b=QPushButton(title);b.clicked.connect(fn);row.addWidget(b);return b
+        btn(header,'開啟影片',self.open)
+        bar.addWidget(QLabel('審片標註'));tools=QComboBox();tools.addItems(['畫筆','箭頭','圓圈','方框','文字','橡皮擦']);tools.currentTextChanged.connect(lambda t:setattr(self.canvas,'tool',t));bar.addWidget(tools)
         btn(bar,'顏色',self.color);size=QSpinBox();size.setRange(1,30);size.setValue(4);size.valueChanged.connect(lambda n:setattr(self.canvas,'pen_width',n));bar.addWidget(size)
         btn(bar,'復原',self.undo);btn(bar,'重做',self.redo);btn(bar,'清除',self.clear)
-        v.addWidget(self.clock);v.addWidget(QLabel('圖片文字：選「文字」後點空白處新增，可拖曳位置、雙擊編輯；多段文字會一起存入 PNG。'));v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
-        btn(controls,'上一格',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格',lambda:self.step(1));btn(controls,'開始審片',self.begin_review);btn(controls,'歷史紀錄',self.history)
-        v.addWidget(QLabel('修改意見'));v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
+        bar.addStretch(1);btn(bar,'歷史紀錄',self.history)
+        review.addWidget(self.note,1);bottom=QHBoxLayout();review.addLayout(bottom)
+        self.path.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        bottom.addWidget(self.path,1);btn(bottom,'專案資料夾',self.choose)
+        btn(bottom,'儲存修改紀錄',self.save).setObjectName('primaryAction')
+        self.work_split=QSplitter(Qt.Vertical)
+        self.work_split.setHandleWidth(8);self.work_split.setChildrenCollapsible(False)
+        self.work_split.addWidget(self.player_surface);self.work_split.addWidget(self.work_panel)
+        self.work_split.setStretchFactor(0,1);v.addWidget(self.work_split,1)
         self.history_dock=QDockWidget('修改紀錄',self)
         self.history_list=QListWidget()
         self.history_list.setWordWrap(True)
@@ -157,7 +180,19 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.setup_player_features()
         self.setup_production_tools()
         self.setStyleSheet("""
-            QMainWindow, QWidget { background: #20242b; color: #e6e9ef; font-size: 13px; }
+            QWidget { background: #141820; color: #e6e9ef; font-size: 13px; }
+            QWidget#transport, QWidget#reviewPanel, QDockWidget { background: #1c222d; }
+            QWidget#recordingPanel { background: #252d3b; border-radius: 8px; }
+            QDockWidget::title { background: #252d3b; padding: 6px; }
+            QLabel#mediaName { font-size: 17px; font-weight: 650; }
+            QPushButton#primaryAction, QToolButton#playControl { background: #8db8ef; color: #131c2a; }
+            QToolButton { background: transparent; border: none; border-radius: 6px; padding: 4px; }
+            QToolButton:hover { background: #354153; }
+            QToolButton:checked { background: #304666; }
+            QToolButton:disabled { color: #687586; }
+            QListWidget { background: #1c222d; border: 0; outline: none; }
+            QListWidget::item { padding: 6px; border-radius: 5px; }
+            QListWidget::item:selected { background: #304666; }
             QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
             QPushButton:hover { background: #46566b; }
             QPushButton:pressed { background: #26374b; }
@@ -165,7 +200,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             QSlider::groove:horizontal { height: 6px; background: #46505d; border-radius: 3px; }
             QSlider::handle:horizontal { background: #8db8ef; width: 14px; margin: -5px 0; border-radius: 7px; }
         """)
-        self.clock.setStyleSheet("font-family: monospace; font-size: 20px; font-weight: bold; padding: 6px;")
+        self.clock.setStyleSheet("font-family: monospace; color: #b4c3d7;")
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
         paths,_=QFileDialog.getOpenFileNames(self,'開啟影片（可多選）','',self.video_filter)
@@ -187,7 +222,11 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         if self.exact or self.reviewing:n=round(self.frame_ms)
         if not self.slider.isSliderDown():self.slider.setValue(n)
         if self.exact:n=round(self.frame_ms)
-        self.clock.setText(('審片  |  ' if self.reviewing else '')+(self.source.name if self.source else '')+'  |  '+self.tc(n)+'  |  '+(f'{self.fps:.2f} FPS (估計)' if self.fps else '')+(f'  |  Frame {self.frame_index}' if self.exact and self.frame_index is not None else ''))
+        name=self.source.name if self.source else '尚未開啟影片'
+        self.media_name.setText(name+('  ·  審片' if self.reviewing else ''))
+        self.media_name.setToolTip(name)
+        self.clock.setText(self.tc(n)+' / '+self.tc(self.player.duration()))
+        self.clock.setToolTip(f'估計 {self.fps:.2f} FPS' if self.fps else '')
     @staticmethod
     def tc(n):
         n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
@@ -281,6 +320,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             self.reviewing=False;self.clear();self.player.play();self.canvas.setFocus();self.position(self.player.position())
     def begin_review(self):
         if not self.source or self.canvas.image.isNull():return
+        self.show_work_panel()
         self.player.pause();self.reviewing=True;self.canvas.setFocus();self.position(round(self.frame_ms))
     def color(self):
         c=QColorDialog.getColor(self.canvas.color,self)

@@ -5,19 +5,28 @@ from pathlib import Path
 import av
 import imageio_ffmpeg
 from PySide6.QtCore import QSize, QThread, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtMultimedia import (
-    QAudioInput, QMediaCaptureSession, QMediaDevices, QMediaFormat,
+    QAudioInput, QMediaCaptureSession, QMediaDevices, QMediaFormat, QMediaPlayer,
     QMediaRecorder, QWindowCapture,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QProgressDialog, QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QProgressDialog, QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget,
 )
 
 
 def scaled_size(width, height, percent):
     return tuple(max(2, round(value * percent / 200) * 2) for value in (width, height))
+
+
+def transport_icon(style, standard, color='#dce7f4'):
+    pixmap = style.standardIcon(standard).pixmap(QSize(16, 16))
+    with QPainter(pixmap) as painter:
+        painter.setCompositionMode(QPainter.CompositionMode_SourceIn)
+        painter.fillRect(pixmap.rect(), QColor(color))
+    return QIcon(pixmap)
 
 
 def resolution_choices():
@@ -141,37 +150,62 @@ class ProductionTools:
         self.merge_dialog = None
         self.playlist_list.setDragEnabled(True)
         self.playlist_list.setDefaultDropAction(Qt.CopyAction)
-        layout = self.centralWidget().layout()
-        canvas_index = layout.indexOf(self.canvas)
-        layout.removeWidget(self.canvas)
-        self.work_panel = QWidget()
-        work_layout = QVBoxLayout(self.work_panel)
-        work_layout.setContentsMargins(0, 0, 0, 0)
-        self.removeToolBar(self.playback_toolbar)
-        work_layout.addWidget(self.playback_toolbar)
-        self.playback_toolbar.show()
-        while layout.count() > canvas_index:
-            item = layout.takeAt(canvas_index)
-            if item.widget():
-                work_layout.addWidget(item.widget())
-            elif item.layout():
-                work_layout.addLayout(item.layout())
-        self.work_split = QSplitter(Qt.Vertical)
-        self.work_split.addWidget(self.canvas)
-        self.work_split.addWidget(self.work_panel)
-        self.work_split.setChildrenCollapsible(False)
-        self.work_split.setStretchFactor(0, 1)
-        self.work_split.setHandleWidth(8)
-        layout.addWidget(self.work_split, 1)
-        toolbar = self.addToolBar('輸出')
-        toolbar.setMovable(False)
-        toolbar.addAction('收合／展開工作區', self.toggle_work_panel)
-        toolbar.addAction('合併影片', self.show_merge_dialog)
+        row = self.transport_row
+        style = self.style()
+
+        def control(label, callback, icon=None, glyph=None, group=row):
+            button = QToolButton()
+            button.setText(glyph or label)
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            if icon is not None:
+                button.setIcon(transport_icon(style, icon))
+            button.clicked.connect(callback)
+            group.addWidget(button)
+            return button
+
+        row.addWidget(self.clock)
+        row.addStretch(1)
+        control('上一片', lambda: self.change_video(-1), QStyle.SP_MediaSkipBackward)
+        control('倒退 5 秒', lambda: self.seek_relative(-5000), glyph='−5s')
+        control('上一格', lambda: self.step(-1), glyph='‹')
+        play = control('播放／暫停', self.toggle, QStyle.SP_MediaPlay)
+        play.setObjectName('playControl')
+        play.setMinimumSize(42, 34)
+        play_icon = transport_icon(style, QStyle.SP_MediaPlay, '#131c2a')
+        pause_icon = transport_icon(style, QStyle.SP_MediaPause, '#131c2a')
+        play.setIcon(play_icon)
+        self.player.playbackStateChanged.connect(lambda state: play.setIcon(
+            pause_icon if state == QMediaPlayer.PlayingState else play_icon))
+        control('下一格', lambda: self.step(1), glyph='›')
+        control('快進 5 秒', lambda: self.seek_relative(5000), glyph='+5s')
+        control('下一片', lambda: self.change_video(1), QStyle.SP_MediaSkipForward)
+        row.addStretch(1)
+        playlist = QToolButton()
+        playlist.setDefaultAction(self.playlist_dock.toggleViewAction())
+        row.addWidget(playlist)
+        self.review_panel_toggle=control('審片面板', self.toggle_work_panel)
+        self.review_panel_toggle.setCheckable(True)
+        self.work_panel.hide()
+        self.work_sizes = [560, 190]
+        export_menu = self.menuBar().addMenu('輸出')
+        export_menu.addAction('合併影片', self.show_merge_dialog)
         self.recorder = None
-        self.record_action = toolbar.addAction('開始錄影', self.toggle_recording)
+        recording_panel = QWidget()
+        recording_panel.setObjectName('recordingPanel')
+        recording_row = QHBoxLayout(recording_panel)
+        recording_row.setContentsMargins(8,3,3,3)
+        recording_row.setSpacing(5)
+        row.addWidget(recording_panel)
         self.record_indicator = QLabel('●')
-        toolbar.addWidget(self.record_indicator)
-        self.record_pause_action = toolbar.addAction('暫停錄影', self.toggle_record_pause)
+        recording_row.addWidget(self.record_indicator)
+        self.record_elapsed = QLabel('00:00')
+        recording_row.addWidget(self.record_elapsed)
+        self.record_action = QPushButton('開始錄影')
+        self.record_action.clicked.connect(self.toggle_recording)
+        recording_row.addWidget(self.record_action)
+        self.record_pause_action = control('暫停錄影', self.toggle_record_pause,
+                                           QStyle.SP_MediaPause, group=recording_row)
         self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
@@ -183,16 +217,24 @@ class ProductionTools:
         recording.setWindowCapture(self.window_capture)
         recording.setRecorder(self.recorder)
         self.recorder.recorderStateChanged.connect(self.record_state_changed)
+        self.recorder.durationChanged.connect(self.record_duration_changed)
         self.recorder.errorOccurred.connect(lambda _, message: self.recording_error(message))
         self.window_capture.errorOccurred.connect(lambda _, message: self.recording_error(message))
 
     def toggle_work_panel(self):
         if self.work_panel.isHidden():
-            self.work_panel.show()
-            self.work_split.setSizes(self.work_sizes)
+            self.show_work_panel()
+            self.begin_review()
         else:
             self.work_sizes = self.work_split.sizes()
             self.work_panel.hide()
+            self.review_panel_toggle.setChecked(False)
+
+    def show_work_panel(self):
+        if self.work_panel.isHidden():
+            self.work_panel.show()
+            self.work_split.setSizes(self.work_sizes)
+        self.review_panel_toggle.setChecked(True)
 
     def selected_media(self):
         return [self.playlist_paths[row] for row in sorted(
@@ -348,8 +390,12 @@ class ProductionTools:
 
     def record_countdown(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle('即將開始錄影')
+        dialog.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(30,18,30,22)
+        title = QLabel('即將開始錄影')
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
         counter = QLabel('3')
         counter.setAlignment(Qt.AlignCenter)
         counter.setStyleSheet('font-size: 48px; font-weight: bold;')
@@ -369,6 +415,9 @@ class ProductionTools:
 
         timer.timeout.connect(tick)
         timer.start(1000)
+        dialog.adjustSize()
+        center = self.canvas.mapToGlobal(self.canvas.rect().center())
+        dialog.move(center - dialog.rect().center())
         accepted = dialog.exec() == QDialog.Accepted
         timer.stop()
         dialog.deleteLater()
@@ -387,8 +436,15 @@ class ProductionTools:
         active = state != QMediaRecorder.StoppedState
         paused = state == QMediaRecorder.PausedState
         self.record_action.setText('停止錄影' if active else '開始錄影')
+        self.record_action.setStyleSheet(
+            'background: #a12d41; color: white;' if active else '')
         self.record_pause_action.setEnabled(active)
-        self.record_pause_action.setText('繼續錄影' if paused else '暫停錄影')
+        action = '繼續錄影' if paused else '暫停錄影'
+        self.record_pause_action.setToolTip(action)
+        self.record_pause_action.setAccessibleName(action)
+        self.record_pause_action.setIcon(transport_icon(
+            self.style(), QStyle.SP_MediaPlay if paused else QStyle.SP_MediaPause))
+        self.record_elapsed.setVisible(active)
         color = '#ffbe55' if paused else '#ff5454' if active else '#89919c'
         label = '錄影已暫停' if paused else '錄影中' if active else '未錄影'
         self.record_indicator.setStyleSheet(f'color: {color}; font-size: 18px;')
@@ -397,7 +453,12 @@ class ProductionTools:
         if active:
             self.statusBar().showMessage(label)
         else:
+            self.record_elapsed.setText('00:00')
             self.statusBar().clearMessage()
+
+    def record_duration_changed(self, milliseconds):
+        seconds = milliseconds // 1000
+        self.record_elapsed.setText(f'{seconds // 60:02}:{seconds % 60:02}')
 
     def recording_error(self, message):
         self.recorder.stop()
