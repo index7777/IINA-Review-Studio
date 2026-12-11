@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
+from player_features import PlayerFeatures
 
 class Canvas(QWidget):
     def __init__(self):
@@ -116,7 +117,7 @@ class Canvas(QWidget):
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
-class Studio(QMainWindow):
+class Studio(PlayerFeatures,QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle('Review Studio Pro');self.resize(1100,800)
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
@@ -133,8 +134,6 @@ class Studio(QMainWindow):
         v.addWidget(self.clock);v.addWidget(QLabel('圖片文字：選「文字」後點空白處新增，可拖曳位置、雙擊編輯；多段文字會一起存入 PNG。'));v.addWidget(self.canvas,1);v.addWidget(self.slider);controls=QHBoxLayout();v.addLayout(controls)
         btn(controls,'上一格',lambda:self.step(-1));btn(controls,'播放／暫停',self.toggle);btn(controls,'下一格',lambda:self.step(1));btn(controls,'開始審片',self.begin_review);btn(controls,'歷史紀錄',self.history)
         v.addWidget(QLabel('修改意見'));v.addWidget(self.note);v.addWidget(self.path);bottom=QHBoxLayout();v.addLayout(bottom);btn(bottom,'選擇專案資料夾',self.choose);btn(bottom,'儲存修改紀錄',self.save)
-        for key,fn in [('Space',self.toggle),(',',lambda:self.step(-1)),('.',lambda:self.step(1)),('N',self.begin_review)]:
-            s=QShortcut(QKeySequence(key),self.canvas);s.setContext(Qt.WidgetShortcut);s.activated.connect(fn)
         self.history_dock=QDockWidget('修改紀錄',self)
         self.history_list=QListWidget()
         self.history_list.setWordWrap(True)
@@ -142,6 +141,7 @@ class Studio(QMainWindow):
         self.history_dock.setWidget(self.history_list)
         self.addDockWidget(Qt.RightDockWidgetArea,self.history_dock)
         self.history_dock.hide()
+        self.setup_player_features()
         self.setStyleSheet("""
             QMainWindow, QWidget { background: #20242b; color: #e6e9ef; font-size: 13px; }
             QPushButton { background: #343c48; border: 1px solid #505b69; border-radius: 5px; padding: 7px 10px; }
@@ -154,10 +154,13 @@ class Studio(QMainWindow):
         self.clock.setStyleSheet("font-family: monospace; font-size: 20px; font-weight: bold; padding: 6px;")
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
-        p,_=QFileDialog.getOpenFileName(self,'開啟影片','','影片 (*.mov *.mp4 *.mkv *.avi *.mxf *.webm);;所有檔案 (*)')
-        if not p:return
-        self.load_source(p)
+        paths,_=QFileDialog.getOpenFileNames(self,'開啟影片（可多選）','',self.video_filter)
+        if paths:self.add_media(paths,play=True)
     def load_source(self,p):
+        p=str(Path(p).expanduser().resolve())
+        if not Path(p).is_file():
+            QMessageBox.warning(self,'找不到影片',p);return
+        self.track_media(p)
         self.player.stop();self.close_decoder();self.frame_cache.clear();self.reviewing=False;self.exact=False;self.frame_ms=0;self.frame_index=None;self.source=Path(p);self.folder=Path(self.settings.value('folders/'+str(p),str(self.source.parent)));self.path.setText(str(self.folder));self.clear();self.note.clear();self.canvas.image=QImage();self.fps=0;self.player.setSource(QUrl.fromLocalFile(str(p)));self.player.play();self.canvas.setFocus();self.refresh_history();self.position(0)
     def frame(self,f):
         if self.exact or self.reviewing or not f.isValid():return
@@ -175,8 +178,21 @@ class Studio(QMainWindow):
     def tc(n):
         n=max(0,int(n));return f'{n//3600000:02}:{n//60000%60:02}:{n//1000%60:02}.{n%1000:03}'
     def close_decoder(self):
-        if self.decoder:self.decoder.close()
-        self.decoder=None;self.iterator=None;self.pending=None
+        try:
+            if self.decoder:self.decoder.close()
+        finally:
+            self.decoder=None;self.iterator=None;self.pending=None
+            handle=getattr(self,'decoder_input',None)
+            if handle:handle.close()
+            self.decoder_input=None
+    def open_decoder(self):
+        # Read through Python's Unicode-aware file API. Old MOV metadata may
+        # contain Big5/other legacy bytes; these must not break frame decoding.
+        self.decoder_input=self.source.open('rb')
+        try:self.decoder=av.open(self.decoder_input,metadata_errors='replace')
+        except Exception:
+            self.decoder_input.close();self.decoder_input=None;raise
+        return self.decoder
     def seek(self,n):
         self.close_decoder();self.reviewing=False;self.exact=False;self.clear();self.player.setPosition(n)
     def step(self,d):
@@ -191,7 +207,7 @@ class Studio(QMainWindow):
             # Fall back to decoding from the beginning when seeking is unsupported
             # or the seek did not expose a preceding frame.
             self.close_decoder()
-            self.decoder=av.open(str(self.source))
+            self.open_decoder()
             stream=self.decoder.streams.video[0]
             origin=stream.start_time or 0
             chosen=None;index=None
@@ -204,7 +220,7 @@ class Studio(QMainWindow):
                         continue
                 else:
                     self.close_decoder()
-                    self.decoder=av.open(str(self.source))
+                    self.open_decoder()
                     stream=self.decoder.streams.video[0]
                     origin=stream.start_time or 0
                 previous=None;previous_index=None;chosen=None;index=None
@@ -267,7 +283,7 @@ class Studio(QMainWindow):
             if not self.canvas.export().save(str(self.folder/img)):raise IOError('PNG 儲存失敗')
             note=self.note.toPlainText() or '請參考畫面標示'
             with (self.folder/(self.source.stem+'_修改註解.txt')).open('a',encoding='utf8') as f:f.write(f'[{tc}] {note}\n圖片：{img}\n\n')
-            self.settings.setValue('folders/'+str(self.source),str(self.folder));self.clear();self.note.clear();self.refresh_history();QMessageBox.information(self,'完成','已儲存修改紀錄')
+            self.settings.setValue('folders/'+str(self.source),str(self.folder));self.refresh_history();QMessageBox.information(self,'完成','已儲存修改紀錄；畫面標註與意見已保留，可繼續編輯或手動清除。')
         except Exception as e:QMessageBox.warning(self,'儲存失敗（可能留下部分檔案）',str(e))
     def history(self):
         self.history_dock.show()
@@ -292,6 +308,7 @@ class Studio(QMainWindow):
         if ms is not None:
             self.player.pause();self.seek(ms);self.canvas.setFocus()
     def closeEvent(self,event):
+        self.close_player_features()
         self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
 if __name__=='__main__':
     app=QApplication(sys.argv);w=Studio();w.show()

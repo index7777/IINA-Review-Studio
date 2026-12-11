@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import av
 import numpy as np
-from PySide6.QtCore import Qt, QPointF, QPoint, QSettings
+from PySide6.QtCore import Qt, QPointF, QPoint, QSettings, QUrl
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QMessageBox, QInputDialog
 from PySide6.QtTest import QTest
@@ -31,6 +31,7 @@ class StudioTests(unittest.TestCase):
         self.video = self.root / 'review.mov'
         # Long GOP with B frames exercises seeking and presentation order.
         with av.open(str(self.video), 'w') as container:
+            container.metadata['title']='LEGACY_TITLE'
             stream = container.add_stream('mpeg4', rate=25)
             stream.width = 64
             stream.height = 48
@@ -123,6 +124,91 @@ class StudioTests(unittest.TestCase):
     def test_timecode(self):
         self.assertEqual(Studio.tc(3723456), '01:02:03.456')
         self.assertEqual(Studio.tc(-1), '00:00:00.000')
+
+    def test_legacy_metadata_and_chinese_path_frame_steps(self):
+        marker=b'LEGACY_TITLE';data=self.video.read_bytes()
+        self.assertIn(marker,data)
+        legacy=self.root/'中文路徑_舊編碼影片.mov'
+        legacy.write_bytes(data.replace(marker,b'AA\xb9'+b'X'*(len(marker)-3)))
+        with legacy.open('rb') as handle:
+            with self.assertRaises(UnicodeDecodeError):
+                with av.open(handle) as movie:dict(movie.metadata)
+        self.window.source=legacy
+        self.window.step(1);self.assertAlmostEqual(self.window.frame_ms,40)
+        self.window.step(-1);self.assertAlmostEqual(self.window.frame_ms,0)
+        self.assertIsNone(self.window.decoder)
+        self.assertIsNone(self.window.decoder_input)
+        self.warning.assert_not_called()
+
+    def test_save_retains_annotations_notes_and_undo_history(self):
+        canvas=self.window.canvas
+        canvas.checkpoint()
+        canvas.marks.append(('文字',[QPointF(.2,.4),QPointF(.2,.4)],QColor('red'),4,'第一個意見'))
+        self.window.note.setPlainText('同一格的意見')
+        before=canvas.snapshot();history_length=len(canvas.history)
+        self.window.save()
+        self.assertEqual(canvas.snapshot(),before)
+        self.assertEqual(self.window.note.toPlainText(),'同一格的意見')
+        self.assertEqual(len(canvas.history),history_length)
+        canvas.checkpoint();canvas.marks.append(('文字',[QPointF(.4,.7),QPointF(.4,.7)],QColor('red'),4,'第二個意見'))
+        self.window.save()
+        self.assertEqual(len(list(self.window.folder.glob('*.png'))),2)
+        self.assertEqual(len(canvas.marks),2)
+        self.window.undo();self.assertEqual(canvas.snapshot(),before)
+        self.window.clear();self.assertFalse(canvas.marks)
+        self.warning.assert_not_called()
+
+    def test_shortcuts_default_custom_conflicts_and_text_input(self):
+        self.window.apply_shortcuts({})
+        self.window.show();self.window.activateWindow();self.window.canvas.setFocus();QTest.qWait(100)
+        with patch.object(self.window,'step') as step:
+            QTest.keyClick(self.window.canvas,Qt.Key_Left)
+            step.assert_called_once_with(-1);step.reset_mock()
+            self.window.slider.setFocus();QTest.qWait(30)
+            QTest.keyClick(self.window.slider,Qt.Key_Right)
+            step.assert_called_once_with(1);step.reset_mock()
+            self.window.apply_shortcuts({'previous_frame':'A','next_frame':'D'})
+            self.window.canvas.setFocus();QTest.qWait(30)
+            QTest.keyClick(self.window.canvas,Qt.Key_A)
+            step.assert_called_once_with(-1);step.reset_mock()
+            self.window.note.setFocus();QTest.qWait(30)
+            QTest.keyClick(self.window.note,Qt.Key_D)
+            step.assert_not_called();self.assertIn('d',self.window.note.toPlainText().lower())
+        self.assertEqual(self.window.read_shortcuts()['next_frame'],'D')
+        with self.assertRaises(ValueError):self.window.apply_shortcuts({'previous_frame':'D','next_frame':'D'})
+        self.assertEqual(self.window.shortcuts['previous_frame'].key().toString(),'A')
+
+    def test_playlist_folder_paths_navigation_remove_and_visibility(self):
+        folder=self.root/'影片資料夾';folder.mkdir()
+        for name in ['b.MOV','a.mp4','c.webm']:(folder/name).write_bytes(self.video.read_bytes())
+        (folder/'ignore.txt').write_text('not a video')
+        with patch.object(self.window,'load_source') as load:
+            added=self.window.add_folder(folder)
+            self.assertEqual([Path(p).name for p in added],['a.mp4','b.MOV','c.webm'])
+            load.assert_called_once_with(added[0])
+            self.window.add_media([added[0]],play=False)
+            self.assertEqual(self.window.playlist_list.count(),3)
+            self.window.track_media(added[0]);load.reset_mock()
+            self.window.change_video(1);load.assert_called_once_with(added[1])
+            self.window.track_media(added[1]);load.reset_mock()
+            self.window.change_video(-1);load.assert_called_once_with(added[0])
+            self.window.playlist_list.setCurrentRow(1)
+            self.window.remove_selected_media();self.assertEqual(self.window.playlist_list.count(),2)
+        url=QUrl.fromLocalFile(str(folder/'a.mp4')).toString()
+        self.assertEqual(self.window.normalized_path(url),(folder/'a.mp4').resolve())
+        self.window.playlist_dock.hide();self.window.close_player_features()
+        self.assertFalse(self.window.settings.value('player/playlist_visible',True,type=bool))
+
+    def test_seek_relative_boundaries_and_auto_next(self):
+        self.window.frame_ms=1240;self.window.exact=True
+        with patch.object(self.window,'seek') as seek:
+            self.window.seek_relative(5000);seek.assert_called_with(6240)
+            self.window.seek_relative(-5000);seek.assert_called_with(0)
+        with patch.object(self.window,'change_video') as change:
+            self.window.playlist_index=0;self.window.exact=False;self.window.reviewing=False
+            self.window.media_finished(QMediaPlayer.EndOfMedia);change.assert_called_once_with(1)
+            change.reset_mock();self.window.reviewing=True
+            self.window.media_finished(QMediaPlayer.EndOfMedia);change.assert_not_called()
 
     def prepare_text_canvas(self):
         canvas=self.window.canvas
