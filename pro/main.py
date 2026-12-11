@@ -9,7 +9,7 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QVideoSink
 from player_features import PlayerFeatures
 from production_tools import ProductionTools
 
-APP_VERSION = '1.1.0'
+APP_VERSION = '1.1.1'
 
 class Canvas(QWidget):
     def __init__(self):

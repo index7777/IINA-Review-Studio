@@ -125,6 +125,28 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(Studio.tc(3723456), '01:02:03.456')
         self.assertEqual(Studio.tc(-1), '00:00:00.000')
 
+    def test_external_playlist_drop_and_merge_blocks_auto_next(self):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QDropEvent
+
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(self.video))])
+        event = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        self.window.playlist_list.dropEvent(event)
+        self.assertTrue(event.isAccepted())
+        self.assertEqual(self.window.playlist_paths, [str(self.video.resolve())])
+        self.assertEqual(self.window.shortcuts['record'].key().toString(), 'F9')
+        self.assertEqual(self.window.shortcuts['record_pause'].key().toString(), 'F10')
+        self.assertFalse(self.window.record_pause_action.isEnabled())
+        with patch.object(self.window, 'change_video') as change:
+            self.window.playlist_index = 0
+            self.window.merge_worker = object()
+            try:
+                self.window.media_finished(QMediaPlayer.EndOfMedia)
+                change.assert_not_called()
+            finally:
+                self.window.merge_worker = None
+
     def test_legacy_metadata_and_chinese_path_frame_steps(self):
         marker=b'LEGACY_TITLE';data=self.video.read_bytes()
         self.assertIn(marker,data)

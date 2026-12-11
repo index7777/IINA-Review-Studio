@@ -5,17 +5,59 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QApplication, QAbstractSpinBox, QComboBox, QDialog, QDialogButtonBox,
+    QApplication, QAbstractItemView, QAbstractSpinBox, QComboBox, QDialog, QDialogButtonBox,
     QDockWidget, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
     QKeySequenceEdit, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
 
 
+class PlaylistWidget(QListWidget):
+    def __init__(self, studio):
+        super().__init__(studio)
+        self.studio = studio
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setAcceptDrops(True)
+
+    def local_paths(self, event):
+        return [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+
+    def dragEnterEvent(self, event):
+        self.accept_files(event)
+
+    def dragMoveEvent(self, event):
+        self.accept_files(event)
+
+    def accept_files(self, event):
+        if self.local_paths(event):
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        paths = self.local_paths(event)
+        if not paths:
+            event.ignore()
+            return
+        files = []
+        for value in paths:
+            path = Path(value)
+            if path.is_dir():
+                files.extend(self.studio.add_folder(path, play=False))
+            elif path.suffix.lower() in self.studio.video_extensions:
+                files.append(path)
+        self.studio.add_media(files)
+        event.setDropAction(Qt.CopyAction)
+        event.accept()
+
+
 class PlayerFeatures:
     video_extensions={'.mov','.mp4','.m4v','.mkv','.avi','.mxf','.webm','.wmv','.mpg','.mpeg','.mts','.m2ts','.ts','.flv','.vob','.ogv'}
     video_filter='影片 ('+' '.join('*'+ext for ext in sorted(video_extensions))+');;所有檔案 (*)'
     default_shortcuts={
+        'record':('開始／停止錄影','F9'),
+        'record_pause':('暫停／繼續錄影','F10'),
         'previous_frame':('上一格','Left'), 'next_frame':('下一格','Right'),
         'toggle':('播放／暫停','Space'), 'review':('開始審片','N'),
         'seek_back':('倒退 5 秒','Shift+Left'), 'seek_forward':('快進 5 秒','Shift+Right'),
@@ -28,7 +70,7 @@ class PlayerFeatures:
         panel=QWidget();layout=QVBoxLayout(panel);row=QHBoxLayout();layout.addLayout(row)
         for title,fn in [('加入影片',self.open),('加入資料夾',self.open_folder),('輸入路徑',self.open_path)]:
             button=QPushButton(title);button.clicked.connect(fn);row.addWidget(button)
-        self.playlist_list=QListWidget();self.playlist_list.setSelectionMode(QListWidget.ExtendedSelection)
+        self.playlist_list=PlaylistWidget(self);self.playlist_list.setSelectionMode(QListWidget.ExtendedSelection)
         self.playlist_list.itemDoubleClicked.connect(lambda item:self.play_index(self.playlist_list.row(item)))
         layout.addWidget(self.playlist_list)
         layout.addWidget(QLabel('雙擊播放；可選取多個項目後移除。'))
@@ -82,7 +124,8 @@ class PlayerFeatures:
                     raise ValueError('快捷鍵重複或互相衝突，請使用不同按鍵。')
             seen.append(sequence)
         for shortcut in self.shortcuts.values():shortcut.setEnabled(False);shortcut.deleteLater()
-        callbacks={'previous_frame':lambda:self.step(-1),'next_frame':lambda:self.step(1),'toggle':self.toggle,'review':self.begin_review,
+        callbacks={'record':self.toggle_recording,'record_pause':self.toggle_record_pause,
+                   'previous_frame':lambda:self.step(-1),'next_frame':lambda:self.step(1),'toggle':self.toggle,'review':self.begin_review,
                    'seek_back':lambda:self.seek_relative(-5000),'seek_forward':lambda:self.seek_relative(5000),
                    'previous_video':lambda:self.change_video(-1),'next_video':lambda:self.change_video(1)}
         self.shortcuts={}
@@ -184,6 +227,8 @@ class PlayerFeatures:
         self.seek(target);self.canvas.setFocus();self.position(target)
 
     def media_finished(self,status):
+        if getattr(self,'merge_worker',None) is not None:
+            return
         if status==QMediaPlayer.EndOfMedia and not self.reviewing and not self.exact and self.playlist_index>=0:
             self.change_video(1)
 

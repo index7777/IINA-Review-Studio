@@ -4,7 +4,7 @@ from pathlib import Path
 
 import av
 import imageio_ffmpeg
-from PySide6.QtCore import QSize, QThread, QUrl, Qt, Signal
+from PySide6.QtCore import QSize, QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtMultimedia import (
     QAudioInput, QMediaCaptureSession, QMediaDevices, QMediaFormat,
     QMediaRecorder, QWindowCapture,
@@ -12,7 +12,7 @@ from PySide6.QtMultimedia import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QPushButton, QSplitter, QVBoxLayout, QWidget,
+    QProgressDialog, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
 
@@ -27,7 +27,7 @@ def resolution_choices():
     return combo
 
 
-def merge_videos(paths, destination, percent):
+def merge_videos(paths, destination, percent, progress=None):
     executable = imageio_ffmpeg.get_ffmpeg_exe()
     destination = Path(destination).resolve()
     if destination in [Path(path).resolve() for path in paths]:
@@ -65,18 +65,23 @@ def merge_videos(paths, destination, percent):
             limit = ['-t', f'{duration:.9f}'] if duration else ['-shortest']
             ffmpeg('-i', str(path), *inputs, '-map', '0:v:0', '-map', audio_map,
                    '-vf', vf, '-af', 'apad', *limit, '-c:v', 'libx264',
-                   '-preset', 'fast', '-crf', '19', '-bf', '0', '-pix_fmt', 'yuv420p',
+                   '-preset', 'fast', '-crf', '19', '-threads', '2', '-bf', '0', '-pix_fmt', 'yuv420p',
                    '-c:a', 'aac', '-ar', '48000', '-ac', '2', str(segment))
+            if progress:
+                progress(index + 1)
         manifest = work / 'clips.txt'
         manifest.write_text('\n'.join(segments) + '\n', encoding='ascii')
         merged = work / 'merged.mp4'
         ffmpeg('-f', 'concat', '-safe', '1', '-i', str(manifest),
                '-c', 'copy', '-movflags', '+faststart', str(merged))
         merged.replace(destination)
+        if progress:
+            progress(len(paths) + 1)
 
 
 class MergeWorker(QThread):
     result = Signal(str)
+    progress = Signal(int)
 
     def __init__(self, paths, output, percent, parent):
         super().__init__(parent)
@@ -84,7 +89,7 @@ class MergeWorker(QThread):
 
     def run(self):
         try:
-            merge_videos(self.paths, self.output, self.percent)
+            merge_videos(self.paths, self.output, self.percent, self.progress.emit)
         except Exception as error:
             self.result.emit(str(error))
         else:
@@ -164,6 +169,10 @@ class ProductionTools:
         toolbar.addAction('合併影片', self.show_merge_dialog)
         self.recorder = None
         self.record_action = toolbar.addAction('開始錄影', self.toggle_recording)
+        self.record_indicator = QLabel('●')
+        toolbar.addWidget(self.record_indicator)
+        self.record_pause_action = toolbar.addAction('暫停錄影', self.toggle_record_pause)
+        self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
         recording = QMediaCaptureSession(self)
@@ -243,17 +252,37 @@ class ProductionTools:
             paths = [clips.item(i).data(Qt.UserRole) for i in range(clips.count())]
             worker = MergeWorker(paths, path, scale.currentData(), self)
             self.merge_worker = worker
-            self.statusBar().showMessage('正在合併影片…')
+            self.player.pause()
             dialog.close()
+            progress = QProgressDialog('正在處理第 1 支影片…', '', 0, len(paths) + 1, self)
+            progress.setWindowTitle('合併影片')
+            progress.setWindowModality(Qt.WindowModal)
+            progress.setWindowFlag(Qt.WindowCloseButtonHint, False)
+            progress.setCancelButton(None)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.setMinimumDuration(0)
+            progress.setValue(0)
+            progress.show()
+            progress.raise_()
+
+            def update_progress(done):
+                progress.setValue(done)
+                if done < len(paths):
+                    progress.setLabelText(f'正在處理第 {done + 1} 支影片，共 {len(paths)} 支…')
+                else:
+                    progress.setLabelText('正在寫入合併影片…')
 
             def report(error):
-                self.statusBar().clearMessage()
+                progress.close()
+                progress.deleteLater()
                 if error:
                     QMessageBox.warning(self, '合併失敗', error)
                 else:
                     QMessageBox.information(self, '已輸出影片', path)
 
             worker.result.connect(report)
+            worker.progress.connect(update_progress)
             worker.finished.connect(lambda: setattr(self, 'merge_worker', None))
             worker.finished.connect(worker.deleteLater)
             worker.start()
@@ -311,14 +340,64 @@ class ProductionTools:
             size.width() * ratio, size.height() * ratio, scale.currentData())))
         self.recorder.setOutputLocation(QUrl.fromLocalFile(output))
         self.window_capture.setWindow(windows[0])
+        if not self.record_countdown():
+            return
         self.window_capture.start()
         if self.window_capture.isActive():
             self.recorder.record()
 
+    def record_countdown(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('即將開始錄影')
+        layout = QVBoxLayout(dialog)
+        counter = QLabel('3')
+        counter.setAlignment(Qt.AlignCenter)
+        counter.setStyleSheet('font-size: 48px; font-weight: bold;')
+        layout.addWidget(counter)
+        cancel = QPushButton('取消')
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        timer = QTimer(dialog)
+
+        def tick():
+            remaining = int(counter.text()) - 1
+            if remaining:
+                counter.setText(str(remaining))
+            else:
+                timer.stop()
+                dialog.accept()
+
+        timer.timeout.connect(tick)
+        timer.start(1000)
+        accepted = dialog.exec() == QDialog.Accepted
+        timer.stop()
+        dialog.deleteLater()
+        return accepted
+
+    def toggle_record_pause(self):
+        if self.recorder is None:
+            return
+        state = self.recorder.recorderState()
+        if state == QMediaRecorder.RecordingState:
+            self.recorder.pause()
+        elif state == QMediaRecorder.PausedState:
+            self.recorder.record()
+
     def record_state_changed(self, state):
         active = state != QMediaRecorder.StoppedState
+        paused = state == QMediaRecorder.PausedState
         self.record_action.setText('停止錄影' if active else '開始錄影')
-        self.statusBar().showMessage('正在錄影…' if active else '錄影已停止', 0 if active else 3500)
+        self.record_pause_action.setEnabled(active)
+        self.record_pause_action.setText('繼續錄影' if paused else '暫停錄影')
+        color = '#ffbe55' if paused else '#ff5454' if active else '#89919c'
+        label = '錄影已暫停' if paused else '錄影中' if active else '未錄影'
+        self.record_indicator.setStyleSheet(f'color: {color}; font-size: 18px;')
+        self.record_indicator.setToolTip(label)
+        self.record_indicator.setAccessibleName(label)
+        if active:
+            self.statusBar().showMessage(label)
+        else:
+            self.statusBar().clearMessage()
 
     def recording_error(self, message):
         self.recorder.stop()
