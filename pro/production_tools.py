@@ -13,7 +13,7 @@ from PySide6.QtMultimedia import (
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QFileDialog, QFormLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-    QProgressDialog, QPushButton, QStyle, QToolButton, QVBoxLayout, QWidget,
+    QProgressDialog, QPushButton, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget,
 )
 
 
@@ -164,7 +164,19 @@ class ProductionTools:
             group.addWidget(button)
             return button
 
-        row.addWidget(self.clock)
+        volume = QSlider(Qt.Horizontal)
+        volume.setRange(0, 100)
+        volume.setValue(round(self.audio.volume() * 100))
+        volume.setFixedWidth(72)
+        volume.setAccessibleName('播放音量')
+        volume.setToolTip('播放音量')
+        volume.valueChanged.connect(lambda value: self.audio.setVolume(value / 100))
+        mute = control('靜音／取消靜音', lambda: self.audio.setMuted(not self.audio.isMuted()),
+                       QStyle.SP_MediaVolume)
+        volume_icon = transport_icon(style, QStyle.SP_MediaVolume)
+        muted_icon = transport_icon(style, QStyle.SP_MediaVolumeMuted)
+        self.audio.mutedChanged.connect(lambda muted: mute.setIcon(muted_icon if muted else volume_icon))
+        row.addWidget(volume)
         row.addStretch(1)
         control('上一片', lambda: self.change_video(-1), QStyle.SP_MediaSkipBackward)
         control('倒退 5 秒', lambda: self.seek_relative(-5000), glyph='−5s')

@@ -126,7 +126,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.settings=QSettings('ReviewStudio','Pro');self.source=None;self.folder=None;self.fps=0;self.frame_ms=0;self.exact=False;self.frame_index=None;self.decoder=None;self.iterator=None;self.pending=None;self.frame_cache={};self.reviewing=False
         self.player=QMediaPlayer(self);self.audio=QAudioOutput(self);self.player.setAudioOutput(self.audio)
         self.sink=QVideoSink(self);self.player.setVideoSink(self.sink);self.sink.videoFrameChanged.connect(self.frame)
-        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('00:00:00.000 / 00:00:00.000');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
+        self.canvas=Canvas();self.canvas.setFocusPolicy(Qt.StrongFocus);self.clock=QLabel('00:00:00.000');self.duration_clock=QLabel('00:00:00.000');self.path=QLabel('尚未選擇專案');self.note=QPlainTextEdit();self.note.setPlaceholderText('輸入修改意見（支援中文）');self.note.setMaximumHeight(100)
         self.slider=QSlider(Qt.Horizontal)
         self.slider.setTracking(False)
         self.scrub_timer=QTimer(self)
@@ -149,8 +149,13 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         surface.addWidget(self.canvas,1)
         self.transport=QWidget();self.transport.setObjectName('transport')
         transport=QVBoxLayout(self.transport);transport.setContentsMargins(12,2,12,8)
-        transport.addWidget(self.slider)
         self.transport_row=QHBoxLayout();transport.addLayout(self.transport_row)
+        timeline=QHBoxLayout()
+        timeline.setSpacing(12)
+        timeline.addWidget(self.clock)
+        timeline.addWidget(self.slider,1)
+        timeline.addWidget(self.duration_clock)
+        transport.addLayout(timeline)
         surface.addWidget(self.transport)
         self.work_panel=QWidget();self.work_panel.setObjectName('reviewPanel')
         review=QVBoxLayout(self.work_panel);review.setContentsMargins(12,8,12,10)
@@ -182,6 +187,7 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         self.setStyleSheet("""
             QWidget { background: #141820; color: #e6e9ef; font-size: 13px; }
             QWidget#transport, QWidget#reviewPanel, QDockWidget { background: #1c222d; }
+            QWidget#transport { border-radius: 12px; }
             QWidget#recordingPanel { background: #252d3b; border-radius: 8px; }
             QDockWidget::title { background: #252d3b; padding: 6px; }
             QLabel#mediaName { font-size: 17px; font-weight: 650; }
@@ -200,7 +206,8 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
             QSlider::groove:horizontal { height: 6px; background: #46505d; border-radius: 3px; }
             QSlider::handle:horizontal { background: #8db8ef; width: 14px; margin: -5px 0; border-radius: 7px; }
         """)
-        self.clock.setStyleSheet("font-family: monospace; color: #b4c3d7;")
+        for time_label in (self.clock,self.duration_clock):
+            time_label.setStyleSheet("background: transparent; font-family: monospace; color: #b4c3d7;")
         self.player.errorOccurred.connect(lambda e,s:QMessageBox.warning(self,'播放錯誤',s))
     def open(self):
         paths,_=QFileDialog.getOpenFileNames(self,'開啟影片（可多選）','',self.video_filter)
@@ -225,7 +232,8 @@ class Studio(ProductionTools,PlayerFeatures,QMainWindow):
         name=self.source.name if self.source else '尚未開啟影片'
         self.media_name.setText(name+('  ·  審片' if self.reviewing else ''))
         self.media_name.setToolTip(name)
-        self.clock.setText(self.tc(n)+' / '+self.tc(self.player.duration()))
+        self.clock.setText(self.tc(n))
+        self.duration_clock.setText(self.tc(self.player.duration()))
         self.clock.setToolTip(f'估計 {self.fps:.2f} FPS' if self.fps else '')
     @staticmethod
     def tc(n):
