@@ -4,6 +4,10 @@ on:
     paths:
       - 'pro/**'
       - '.github/workflows/pro-build.yml'
+  pull_request:
+    paths:
+      - 'pro/**'
+      - '.github/workflows/pro-build.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,22 +16,64 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install PySide6==6.8.3 pyinstaller==6.12.0 av==14.4.0 numpy==2.2.6
+      - name: Verify Apple Silicon runner
+        if: runner.os == 'macOS'
+        run: python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
+      - name: Verify Windows x64 runner
+        if: runner.os == 'Windows'
+        run: python -c "import struct; assert struct.calcsize('P') == 8"
+      - run: python -m pip install --only-binary=":all:" -r pro/requirements.txt
       - run: python -m py_compile pro/main.py
-      - run: python -m PyInstaller --noconfirm --windowed --collect-all av --name ReviewStudioPro pro/main.py
+      - name: Test MOV decoding and review workflow
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s pro/tests -v
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/ReviewStudioPro.app ReviewStudioPro-mac.zip
+        run: |
+          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --name ReviewStudioPro pro/main.py
+      - if: runner.os == 'Windows'
+        run: |
+          python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
+      - name: Verify and smoke test application bundle
+        if: runner.os == 'macOS'
+        run: |
+          /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string 錄影時使用您選擇的音訊輸入裝置。' dist/ReviewStudioPro.app/Contents/Info.plist
+          codesign --force --sign - dist/ReviewStudioPro.app
+          lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64
+          codesign --verify --deep --strict dist/ReviewStudioPro.app
+          QT_QPA_PLATFORM=offscreen dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro --smoke-test
+      - name: Smoke test Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $studioProcess = Start-Process -FilePath dist/ReviewStudioPro/ReviewStudioPro.exe -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+          if (-not $studioProcess.WaitForExit(60000)) {
+            $studioProcess.Kill()
+            throw 'Windows executable smoke test timed out'
+          }
+          if ($studioProcess.ExitCode -ne 0) { throw "Windows executable failed: $($studioProcess.ExitCode)" }
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir mac-delivery
+          ditto dist/ReviewStudioPro.app mac-delivery/ReviewStudioPro.app
+          cp pro/Open-Mac-Privacy-Security.webloc mac-delivery/
+          cp pro/Install-macOS.txt pro/assets/review-studio-art.jpg mac-delivery/
+          ditto -c -k mac-delivery ReviewStudioPro-mac-arm64.zip
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows.zip
+        run: |
+          Copy-Item -Path pro/Install-Windows.txt,pro/assets/review-studio-art.jpg -Destination dist/ReviewStudioPro/
+          Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ReviewStudioPro-${{ matrix.os }}
           path: ReviewStudioPro-*.zip
+          if-no-files-found: error
