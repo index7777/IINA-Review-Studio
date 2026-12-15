@@ -14,7 +14,7 @@ from review_dock import ReviewDock
 from recording_mode import RecordingMode
 from updater import Updater
 
-APP_VERSION = '1.2.7'
+APP_VERSION = '1.2.8'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 

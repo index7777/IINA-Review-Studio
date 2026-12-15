@@ -1,3 +1,4 @@
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
@@ -230,8 +231,8 @@ class ProductionTools:
         recording.setRecorder(self.recorder)
         self.recorder.recorderStateChanged.connect(self.record_state_changed)
         self.recorder.durationChanged.connect(self.record_duration_changed)
-        self.recorder.errorOccurred.connect(lambda _, message: self.recording_error(message))
-        self.window_capture.errorOccurred.connect(lambda _, message: self.recording_error(message))
+        self.recorder.errorOccurred.connect(lambda _, message: self.recording_error(message, '錄影器'))
+        self.window_capture.errorOccurred.connect(lambda _, message: self.recording_error(message, '螢幕擷取'))
 
     def selected_media(self):
         return [self.playlist_paths[row] for row in sorted(
@@ -426,10 +427,16 @@ class ProductionTools:
         if hasattr(self, 'record_ball'):
             self.record_ball.set_time(self.record_elapsed.text())
 
-    def recording_error(self, message):
+    def recording_error(self, message, source=''):
         self.recorder.stop()
         self.window_capture.stop()
-        self.statusBar().showMessage(f'錄影失敗：{message}', 12000)
+        label = f'錄影失敗（{source}）：{message}' if source else f'錄影失敗：{message}'
+        self.statusBar().showMessage(label, 15000)
+        if 'permission' in message.lower() and hasattr(self, 'permission_denied'):
+            kind = 'screen' if source == '螢幕擷取' else 'microphone'
+            QMessageBox.warning(self, '錄影失敗', label)
+            if sys.platform == 'darwin':
+                self.permission_denied(kind)
 
     def production_can_close(self):
         if self.countdown_remaining:

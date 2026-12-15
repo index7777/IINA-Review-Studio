@@ -19,6 +19,12 @@ from PySide6.QtWidgets import (
 from transport import RECORD_RED, PAUSED_AMBER, glyph
 
 PIP_WIDTHS = {'小': 200, '中': 300, '大': 420}
+MAC_PERMISSION_HELP = (
+    '請到「系統設定 → 隱私權與安全性 → {name}」允許 ReviewStudioPro。\n\n'
+    '如果清單裡已經是開啟狀態仍然無效（更新版本後常見）：\n'
+    '1. 選取 ReviewStudioPro，按下方的「−」移除。\n'
+    '2. 完全結束 Review Studio Pro（⌘Q），再重新開啟並錄影，依提示重新允許。\n'
+    '3. 允許「螢幕與系統錄音」後，macOS 會要求重新開啟程式才生效。')
 PIP_MARGIN = 12
 PIP_MIN_WIDTH = 160
 PIP_HANDLE = 16
@@ -868,25 +874,46 @@ class RecordingMode:
             return
         self.with_camera_permission(lambda: self.pip.start(device))
 
-    def with_camera_permission(self, start):
+    def with_permission(self, kind, start):
+        """macOS: ask for camera / microphone access before Qt opens the device."""
         if sys.platform != 'darwin':
             start()
             return
-        from PySide6.QtCore import QCameraPermission
+        from PySide6.QtCore import QCameraPermission, QMicrophonePermission
+        permission = QCameraPermission() if kind == 'camera' else QMicrophonePermission()
         app = QApplication.instance()
-        permission = QCameraPermission()
         status = app.checkPermission(permission)
         if status == Qt.PermissionStatus.Granted:
             start()
         elif status == Qt.PermissionStatus.Undetermined:
             app.requestPermission(permission, self, lambda result: start()
-                                  if result.status() == Qt.PermissionStatus.Granted else self.camera_denied())
+                                  if result.status() == Qt.PermissionStatus.Granted else self.permission_denied(kind))
         else:
-            self.camera_denied()
+            self.permission_denied(kind)
 
-    def camera_denied(self):
-        QMessageBox.information(self, '無法使用攝影機',
-                                '請到「系統設定 → 隱私權與安全性 → 相機」允許 ReviewStudioPro，再重新進入錄製模式。')
+    def with_camera_permission(self, start):
+        self.with_permission('camera', start)
+
+    def permission_denied(self, kind):
+        name = {'camera': '相機', 'microphone': '麥克風', 'screen': '螢幕與系統錄音'}[kind]
+        QMessageBox.information(self, f'沒有{name}權限', MAC_PERMISSION_HELP.format(name=name))
+
+    def mac_screen_permission(self):
+        """True when macOS allows screen capture; otherwise prompt and explain."""
+        if sys.platform != 'darwin':
+            return True
+        try:
+            import ctypes
+            graphics = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+            graphics.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+            graphics.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
+            if graphics.CGPreflightScreenCaptureAccess():
+                return True
+            graphics.CGRequestScreenCaptureAccess()
+        except Exception:
+            return True
+        self.permission_denied('screen')
+        return False
 
     # -- mode -----------------------------------------------------------
     def enter_record_mode(self):
@@ -923,9 +950,19 @@ class RecordingMode:
             self.recorder.stop()
             self.window_capture.stop()
         elif self.record_mode:
-            bar = self.record_bar
-            device = bar.audio.currentData()
+            device = self.record_bar.audio.currentData()
             self.settings.setValue('record/audio', device.id().data().hex() if device is not None else '')
+            if not self.mac_screen_permission():
+                return
+            if device is not None:
+                self.with_permission('microphone', lambda: self.begin_recording(device))
+            else:
+                self.begin_recording(None)
+        else:
+            self.enter_record_mode()
+
+    def begin_recording(self, device):
+            bar = self.record_bar
             output = self.record_output_path()
             try:
                 output.parent.mkdir(parents=True, exist_ok=True)
@@ -935,8 +972,6 @@ class RecordingMode:
             self.record_output = output
             if self.start_recording(device, bar.scale.currentData(), str(output)):
                 bar.set_state('countdown')
-        else:
-            self.enter_record_mode()
 
     def toggle_record_popup(self):
         if self.record_popup.isVisible():

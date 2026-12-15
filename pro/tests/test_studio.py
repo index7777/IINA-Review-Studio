@@ -393,6 +393,19 @@ class StudioTests(unittest.TestCase):
         self.assertFalse(pip.isVisible())
         self.assertEqual(self.window.record_action.text(),'錄製模式')
 
+    def test_recording_error_names_source_and_warns_on_permission(self):
+        self.window.setup_recording()
+        self.window.recording_error('Permission denied', '螢幕擷取')
+        self.assertIn('螢幕擷取', self.window.statusBar().currentMessage())
+        self.warning.assert_called()
+        self.warning.reset_mock()
+        with patch.object(self.window, 'start_recording', return_value=False) as start:
+            self.window.toggle_recording()
+            self.window.record_bar.audio.setCurrentIndex(0)
+            self.window.toggle_recording()
+            start.assert_called_once()
+            self.assertIsNone(start.call_args[0][0])
+
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()
         self.window.load_source(str(self.video))
