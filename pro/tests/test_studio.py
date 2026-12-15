@@ -421,6 +421,12 @@ class StudioTests(unittest.TestCase):
         self.window.exit_review_mode()
         self.assertFalse(ball.review.isChecked())
 
+    def test_update_request_follows_redirects(self):
+        from PySide6.QtNetwork import QNetworkRequest
+        request=self.window.update_request('https://github.com/x/y/releases/latest/download/latest.json')
+        self.assertIsNone(request.attribute(QNetworkRequest.RedirectPolicyAttribute))
+        self.assertTrue(bytes(request.rawHeader('User-Agent')).startswith(b'ReviewStudioPro/'))
+
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()
         self.window.load_source(str(self.video))

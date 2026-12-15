@@ -115,8 +115,8 @@ class Updater:
     def update_request(self, url):
         request = QNetworkRequest(QUrl(url))
         request.setRawHeader(b'User-Agent', f'ReviewStudioPro/{self.app_version}'.encode())
-        request.setAttribute(QNetworkRequest.RedirectPolicyAttribute,
-                             QNetworkRequest.NoLessSafeRedirectPolicy)
+        # Qt 6 follows redirects by default (GitHub sends two). Setting the
+        # policy attribute explicitly from PySide disables following them.
         return request
 
     # -- check ----------------------------------------------------------
