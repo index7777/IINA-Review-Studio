@@ -11,8 +11,9 @@ from player_features import PlayerFeatures
 from production_tools import ProductionTools
 from transport import TransportOverlay
 from review_dock import ReviewDock
+from recording_mode import RecordingMode
 
-APP_VERSION = '1.2.4'
+APP_VERSION = '1.2.5'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
@@ -217,7 +218,7 @@ class Canvas(QWidget):
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
-class Studio(ReviewDock,ProductionTools,PlayerFeatures,QMainWindow):
+class Studio(ReviewDock,RecordingMode,ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION} by cheer');self.resize(1100,800)
         self.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
@@ -264,6 +265,7 @@ class Studio(ReviewDock,ProductionTools,PlayerFeatures,QMainWindow):
         self.setup_player_features()
         self.setup_production_tools()
         self.setup_review_dock()
+        self.setup_recording_mode()
         self.setStyleSheet("""
             QWidget { background: #15171c; color: #ecedf1; font-size: 13px; }
             QMenuBar { background: #15171c; color: #dfe2e8; font-size: 14px; padding: 3px 6px; }

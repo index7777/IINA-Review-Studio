@@ -217,7 +217,7 @@ class ProductionTools:
         self.countdown_timer.timeout.connect(self.advance_record_countdown)
         self.countdown_cancel = QShortcut(QKeySequence('Esc'), self)
         self.countdown_cancel.setEnabled(False)
-        self.countdown_cancel.activated.connect(self.cancel_record_countdown)
+        self.countdown_cancel.activated.connect(self.escape_recording)
         self.record_state_changed(QMediaRecorder.StoppedState)
 
     def setup_recording(self):
@@ -329,45 +329,15 @@ class ProductionTools:
         save.clicked.connect(start)
         dialog.show()
 
-    def toggle_recording(self):
-        if self.countdown_remaining:
-            self.cancel_record_countdown()
-            return
-        if self.recorder is not None and self.recorder.recorderState() != QMediaRecorder.StoppedState:
-            self.recorder.stop()
-            self.window_capture.stop()
-            return
-        dialog = QDialog(self)
-        dialog.setWindowTitle('錄製操作視窗')
-        layout = QFormLayout(dialog)
-        inputs = QComboBox()
-        inputs.addItem('不錄音', None)
-        default = QMediaDevices.defaultAudioInput()
-        for device in QMediaDevices.audioInputs():
-            inputs.addItem(device.description(), device)
-            if device.id() == default.id():
-                inputs.setCurrentIndex(inputs.count() - 1)
-        scale = resolution_choices()
-        layout.addRow('音訊輸入（麥克風或本機混音裝置）', inputs)
-        layout.addRow('輸出解析度比例', scale)
-        start = QPushButton('選擇儲存位置並開始錄影')
-        layout.addRow(start)
-        start.clicked.connect(dialog.accept)
-        if not dialog.exec():
-            return
-        output, _ = QFileDialog.getSaveFileName(self, '儲存錄影', 'ReviewStudioPro.mp4', 'MP4 (*.mp4)')
-        if not output:
-            return
-        if not output.lower().endswith('.mp4'):
-            output += '.mp4'
+    def start_recording(self, device, percent, output):
+        """Configure the window recorder and start the 3-second countdown."""
         if self.recorder is None:
             self.setup_recording()
         windows = [window for window in QWindowCapture.capturableWindows()
                    if window.description() == self.windowTitle()]
         if not windows:
             QMessageBox.warning(self, '無法錄影', '找不到操作視窗。Mac 請確認已允許螢幕錄製權限。')
-            return
-        device = inputs.currentData()
+            return False
         if device is not None:
             self.record_audio.setDevice(device)
         self.capture_session.setAudioInput(self.record_audio if device is not None else None)
@@ -379,7 +349,7 @@ class ProductionTools:
         ratio = self.devicePixelRatioF()
         size = self.frameGeometry().size()
         self.recorder.setVideoResolution(QSize(*scaled_size(
-            size.width() * ratio, size.height() * ratio, scale.currentData())))
+            size.width() * ratio, size.height() * ratio, percent)))
         self.recorder.setOutputLocation(QUrl.fromLocalFile(output))
         self.window_capture.setWindow(windows[0])
         self.countdown_remaining = 3
@@ -389,6 +359,7 @@ class ProductionTools:
         self.record_action.setToolTip('取消倒數（Esc）')
         self.record_action.setAccessibleName('取消倒數')
         self.countdown_timer.start()
+        return True
 
     def advance_record_countdown(self):
         self.countdown_remaining -= 1
@@ -444,10 +415,14 @@ class ProductionTools:
         self.record_elapsed.setVisible(active)
         if not active:
             self.record_elapsed.setText('00:00')
+        if hasattr(self, 'recording_mode_state'):
+            self.recording_mode_state(state)
 
     def record_duration_changed(self, milliseconds):
         seconds = milliseconds // 1000
         self.record_elapsed.setText(f'{seconds // 60:02}:{seconds % 60:02}')
+        if hasattr(self, 'record_bar'):
+            self.record_bar.set_time(self.record_elapsed.text())
 
     def recording_error(self, message):
         self.recorder.stop()
@@ -462,4 +437,6 @@ class ProductionTools:
         ):
             self.statusBar().showMessage('請等待合併完成或先停止錄影。', 5000)
             return False
+        if getattr(self, 'record_mode', False):
+            self.exit_record_mode()
         return True

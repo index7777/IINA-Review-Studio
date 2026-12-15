@@ -130,7 +130,7 @@ class PlayerFeatures:
         for speed in (.25,.5,1,1.5,2,4):
             action=QAction(f'{speed:g} 倍',self);action.triggered.connect(lambda checked=False,value=speed:self.player.setPlaybackRate(value));speed_menu.addAction(action)
         view_menu=self.menuBar().addMenu('檢視');view_menu.addAction(self.playlist_dock.toggleViewAction());view_menu.addAction(self.history_dock.toggleViewAction())
-        settings_menu=self.menuBar().addMenu('設定');action=QAction('自訂快捷鍵',self);action.triggered.connect(self.shortcut_dialog);settings_menu.addAction(action)
+        settings_menu=self.menuBar().addMenu('設定');self.settings_menu=settings_menu;action=QAction('自訂快捷鍵',self);action.triggered.connect(self.shortcut_dialog);settings_menu.addAction(action)
 
         self.player.mediaStatusChanged.connect(self.media_finished)
         self.player.playbackRateChanged.connect(lambda value:self.statusBar().showMessage(f'播放速度：{value:g} 倍',2500))
