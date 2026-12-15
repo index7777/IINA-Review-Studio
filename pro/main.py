@@ -14,18 +14,32 @@ from review_dock import ReviewDock
 from recording_mode import RecordingMode
 from updater import Updater
 
-APP_VERSION = '1.2.8'
+APP_VERSION = '1.2.9'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
+TOOL_TIPS={
+    '畫筆':'畫筆：在畫面上拖曳畫線',
+    '箭頭':'箭頭：拖曳畫出箭頭',
+    '圓圈':'圓圈：拖曳畫出圓圈',
+    '方框':'方框：拖曳畫出方框',
+    '文字':'文字：點空白處新增；拖曳已有文字移動；雙擊重新編輯；拖曳四個角縮放；按 × 或 Delete 刪除',
+    '橡皮擦':'橡皮擦：點一下刪除最後一筆標註',
+}
+
 class Canvas(QWidget):
+    @property
+    def tool(self):return self._tool
+    @tool.setter
+    def tool(self,value):
+        # The hint follows the selected annotation tool.
+        self._tool=value;self.setToolTip(TOOL_TIPS.get(value,''))
     def __init__(self):
         super().__init__()
         self.empty_logo = QSvgRenderer(str(ASSETS / 'cheer.svg'), self)
         self.empty_icon = QImage(str(ASSETS / 'review-studio-icon.png'))
         self.image=QImage(); self.marks=[]; self.redo=[]; self.active=None
         self.history=[];self.selected=None;self.drag_origin=None;self.drag_points=None;self.drag_changed=False
-        self.setToolTip('文字：點空白處新增；拖曳已有文字移動；雙擊文字重新編輯。可加入多段、多行文字。')
         self.tool='畫筆'; self.color=QColor('red'); self.pen_width=4
         self.setMinimumSize(480,300)
     def rect_image(self):

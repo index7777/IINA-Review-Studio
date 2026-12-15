@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QImage, QLinearGradient, QPa
 from PySide6.QtMultimedia import QCamera, QCameraDevice, QMediaCaptureSession, QMediaDevices, QVideoSink
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QToolButton, QVBoxLayout, QWidget,
+    QStyledItemDelegate, QToolButton, QVBoxLayout, QWidget,
 )
 
 from transport import RECORD_RED, PAUSED_AMBER, glyph
@@ -408,8 +408,8 @@ class RecordBar(QWidget):
             QLabel#recTime { font-family: monospace; font-size: 14px; font-weight: 600; }
             QComboBox { background: #23252c; border: 1px solid #3d3f47; border-radius: 6px; padding: 4px 8px; }
             QComboBox QAbstractItemView { background: #2a2b30; color: #eceef2; border: 1px solid #3d3f47;
-                selection-background-color: #3b3d45; selection-color: #ffffff; outline: 0; padding: 4px; }
-            QComboBox QAbstractItemView::item { min-height: 26px; padding: 2px 8px; color: #eceef2; }
+                selection-background-color: #3b3d45; selection-color: #ffffff; outline: 0; padding: 4px 6px; }
+            QComboBox QAbstractItemView::item { min-height: 26px; color: #eceef2; }
             QComboBox QAbstractItemView::item:selected { background: #3b3d45; color: #ffffff; }
             QComboBoxPrivateContainer { background: #2a2b30; border: 1px solid #3d3f47; }
             QToolButton { background: #23252c; border: 1px solid #3d3f47; border-radius: 6px; padding: 0 8px; }
@@ -422,6 +422,8 @@ class RecordBar(QWidget):
             QPushButton:disabled, QComboBox:disabled, QToolButton:disabled { color: #6c7280; }
         """)
         for combo in (self.audio, self.camera, self.scale):
+            # Same delegate for every row, so selected and unselected items align.
+            combo.setItemDelegate(QStyledItemDelegate(combo))
             # The popup frame ignores the bar's stylesheet unless it paints a styled background.
             container = combo.view().parentWidget()
             container.setAttribute(Qt.WA_StyledBackground, True)
@@ -541,7 +543,11 @@ class RecordBall(QWidget):
         self.on_moved = None
         self.pause = QToolButton(self)
         self.stop = QToolButton(self)
-        for button in (self.pause, self.stop):
+        self.review = QToolButton(self)
+        self.review.setCheckable(True)
+        self.review.setIcon(glyph('review', 15, 15))
+        self.review.setToolTip('審片工具（標註會一起錄進影片）')
+        for button in (self.pause, self.stop, self.review):
             button.setFixedSize(self.BUTTON, self.BUTTON)
             button.setIconSize(QSize(16, 16))
             button.setCursor(Qt.PointingHandCursor)
@@ -552,6 +558,7 @@ class RecordBall(QWidget):
             QToolButton { background: transparent; border: none; border-radius: 17px; }
             QToolButton:hover { background: rgba(255,255,255,0.14); }
             QToolButton:pressed { background: rgba(255,255,255,0.24); }
+            QToolButton:checked { background: rgba(255,255,255,0.22); }
         """)
         self.collapse_timer = QTimer(self)
         self.collapse_timer.setSingleShot(True)
@@ -568,13 +575,14 @@ class RecordBall(QWidget):
     def set_expanded(self, expanded):
         self.expanded = expanded
         side = self.D + 2 * self.PAD
-        width = side + (2 * self.BUTTON + 26 if expanded else 0)
+        width = side + (3 * self.BUTTON + 34 if expanded else 0)
         self.setFixedSize(width, side)
         top = round((side - self.BUTTON) / 2)
         self.pause.move(side + 4, top)
         self.stop.move(side + 8 + self.BUTTON, top)
-        self.pause.setVisible(expanded)
-        self.stop.setVisible(expanded)
+        self.review.move(side + 16 + 2 * self.BUTTON, top)
+        for button in (self.pause, self.stop, self.review):
+            button.setVisible(expanded)
         self.update()
 
     def collapse_if_idle(self):
@@ -784,6 +792,7 @@ class RecordingMode:
         self.record_ball = RecordBall(self)
         self.record_ball.pause.clicked.connect(self.toggle_record_pause)
         self.record_ball.stop.clicked.connect(self.toggle_recording)
+        self.record_ball.review.clicked.connect(self.toggle_review_from_ball)
         self.record_popup = RecordSettingsPopup(self)
         self.record_ball.on_time_clicked = self.toggle_record_popup
         self.record_ball.on_moved = lambda: self.record_popup.isVisible() and self.record_popup.follow(
@@ -973,6 +982,10 @@ class RecordingMode:
             if self.start_recording(device, bar.scale.currentData(), str(output)):
                 bar.set_state('countdown')
 
+    def toggle_review_from_ball(self):
+        self.toggle_review_mode()
+        self.record_ball.review.setChecked(bool(getattr(self, 'review_mode', False)))
+
     def toggle_record_popup(self):
         if self.record_popup.isVisible():
             self.record_popup.return_bar(self.record_bar, self.canvas)
@@ -998,6 +1011,7 @@ class RecordingMode:
                 self.record_bar.hide()
             self.record_ball.set_paused(paused)
             if not self.was_recording:
+                self.record_ball.review.setChecked(bool(getattr(self, 'review_mode', False)))
                 self.record_ball.set_time('00:00')
                 self.record_ball.show_near_window()
                 # Only the floating ball controls recording; keep the player bar out of the video.

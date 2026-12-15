@@ -406,6 +406,21 @@ class StudioTests(unittest.TestCase):
             start.assert_called_once()
             self.assertIsNone(start.call_args[0][0])
 
+    def test_tool_hint_ball_review_dock_record_and_dropdown_delegate(self):
+        from PySide6.QtWidgets import QStyledItemDelegate
+        canvas=self.window.canvas
+        canvas.tool='畫筆';self.assertIn('拖曳畫線',canvas.toolTip())
+        canvas.tool='文字';self.assertIn('點空白處新增',canvas.toolTip())
+        names=[b.label for b in self.window.dock_actions]
+        self.assertEqual(names[0],'錄影')
+        for combo in (self.window.record_bar.audio,self.window.record_bar.scale):
+            self.assertIsInstance(combo.itemDelegate(),QStyledItemDelegate)
+        ball=self.window.record_ball
+        self.window.toggle_review_from_ball()
+        self.assertTrue(self.window.review_mode);self.assertTrue(ball.review.isChecked())
+        self.window.exit_review_mode()
+        self.assertFalse(ball.review.isChecked())
+
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()
         self.window.load_source(str(self.video))

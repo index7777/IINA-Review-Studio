@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QFrame, QSizePolicy, QWidget,
 )
 
-from transport import glyph
+from transport import RECORD_RED, glyph
 
 TOOLS = [('畫筆', 'pen'), ('箭頭', 'arrow'), ('圓圈', 'circle'),
          ('方框', 'rect'), ('文字', 'text'), ('橡皮擦', 'eraser')]
@@ -139,12 +139,13 @@ class ReviewDock:
             button.clicked.connect(callback)
             button.label = label
             return button
+        record = action('錄影', 'record', self.toggle_recording, 'recordAction', RECORD_RED)
         history = action('修改紀錄', 'history', self.history)
         folder = action('專案資料夾', 'folder', self.choose)
         save = action('儲存修改紀錄', 'save', self.save, 'primaryAction', QColor('#17191f'))
         finish = action('結束審片', 'done', self.exit_review_mode, 'finishReview')
         self.save_button = save
-        self.dock_actions = (history, folder, save, finish)
+        self.dock_actions = (record, history, folder, save, finish)
         self.dock_compact = None
         self.update_save_tip()
         for button in self.dock_actions:
@@ -156,8 +157,9 @@ class ReviewDock:
         root.addWidget(self.note, 1)
         current = self.path.text()
         self.path = FolderTip(folder)
-        self.dock_full_width = 8 + 4 * 108 + 3 * 6
-        self.action_box.setMinimumWidth(8 + 4 * 32 + 3 * 6)
+        count = len(self.dock_actions)
+        self.dock_full_width = 8 + count * 108 + (count - 1) * 6
+        self.action_box.setMinimumWidth(8 + 76 + (count - 1) * 32 + (count - 1) * 6)
         self.set_dock_compact(False)
         self.action_box.installEventFilter(self)
         self.path.setText(current)
@@ -166,8 +168,8 @@ class ReviewDock:
             QSlider, QLabel { background: transparent; }
             QPushButton { padding: 0 8px; }
             QToolButton { border-radius: 6px; }
-            QToolButton:checked { background: #d8342b; }
-            QToolButton:checked:hover { background: #e4463d; }
+            QToolButton:checked { background: #4a4f5c; border: 1px solid #6b7180; }
+            QToolButton:checked:hover { background: #555b69; }
             QPushButton#finishReview { background: #3a3e49; border-color: #4a4f5c; }
             QPushButton#finishReview:hover { background: #4a4f5c; }
         """)
@@ -179,8 +181,10 @@ class ReviewDock:
             return
         self.dock_compact = compact
         for button in self.dock_actions:
-            button.setText('' if compact else button.label)
-            button.setFixedSize(32 if compact else 108, 30)
+            # Recording keeps its label so the red dot is never mistaken for the colour swatch.
+            keep_label = button is self.dock_actions[0]
+            button.setText(button.label if (keep_label or not compact) else '')
+            button.setFixedSize(76 if keep_label and compact else (32 if compact else 108), 30)
 
     def eventFilter(self, watched, event):
         if watched is getattr(self, 'action_box', None) and event.type() == QEvent.Resize:
@@ -209,6 +213,7 @@ class ReviewDock:
         if self.review_mode:
             return
         self.review_mode = True
+        self.sync_ball_review()
         self.transport.suspend(True)
         self.move_timeline(self.review_timeline)
         font = QFont(self.clock.font())
@@ -226,12 +231,17 @@ class ReviewDock:
         if not self.review_mode:
             return
         self.review_mode = False
+        self.sync_ball_review()
         self.work_sizes = self.work_split.sizes()[1]
         self.work_panel.hide()
         self.move_timeline(self.transport.bottom)
         recording = hasattr(self, 'recording_active') and self.recording_active()
         self.transport.suspend(recording)
         self.canvas.setFocus()
+
+    def sync_ball_review(self):
+        if hasattr(self, 'record_ball'):
+            self.record_ball.review.setChecked(self.review_mode)
 
     def toggle_review_mode(self):
         if self.review_mode:
