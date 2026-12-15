@@ -8,12 +8,12 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QImage, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtMultimedia import QCamera, QCameraDevice, QMediaCaptureSession, QMediaDevices, QVideoSink
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QToolButton, QWidget,
+    QApplication, QBoxLayout, QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from transport import RECORD_RED, PAUSED_AMBER, glyph
@@ -42,6 +42,7 @@ class CameraPip(QWidget):
         self.resizing = None
         self.hovered = False
         self.size_changed = None
+        self.close_requested = None
         self.setMouseTracking(True)
         self.rel = QPointF(float(settings.value('record/pip_x', 1.0)), float(settings.value('record/pip_y', 1.0)))
         self.camera = None
@@ -51,7 +52,7 @@ class CameraPip(QWidget):
         self.session = QMediaCaptureSession(self)
         self.session.setVideoSink(self.sink)
         self.setCursor(Qt.OpenHandCursor)
-        self.setToolTip('拖曳移動鏡頭位置，拖曳四個角縮放大小')
+        self.setToolTip('拖曳移動鏡頭位置，拖曳四個角縮放大小，按 × 關閉鏡頭')
         self.hide()
         window.installEventFilter(self)
         self.apply_size()
@@ -145,6 +146,13 @@ class CameraPip(QWidget):
             self.apply_size()
         return False
 
+    def close_center(self):
+        return QPointF(self.width() - 34, 32)
+
+    def on_close_button(self, pos):
+        c = self.close_center()
+        return (pos.x() - c.x()) ** 2 + (pos.y() - c.y()) ** 2 <= 13 ** 2
+
     def corner_at(self, pos):
         """0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left."""
         left = pos.x() <= PIP_HANDLE
@@ -170,6 +178,10 @@ class CameraPip(QWidget):
         if event.button() != Qt.LeftButton:
             return
         self.raise_()
+        if self.on_close_button(event.position()):
+            if self.close_requested:
+                self.close_requested()
+            return
         corner = self.corner_at(event.position())
         if corner is not None:
             geometry = self.geometry()
@@ -201,6 +213,8 @@ class CameraPip(QWidget):
         elif self.drag_offset is not None:
             target = self.mapToParent(event.position().toPoint()) - self.drag_offset
             self.move(self.clamp(target))
+        elif self.on_close_button(event.position()):
+            self.setCursor(Qt.PointingHandCursor)
         else:
             self.setCursor(self.corner_cursor(self.corner_at(event.position())))
 
@@ -254,6 +268,13 @@ class CameraPip(QWidget):
                 for cx, cy, dx, dy in ((r.left(), r.top(), 1, 1), (r.right(), r.top(), -1, 1),
                                        (r.right(), r.bottom(), -1, -1), (r.left(), r.bottom(), 1, -1)):
                     p.drawPolyline([QPointF(cx, cy + dy * arm), QPointF(cx, cy), QPointF(cx + dx * arm, cy)])
+                c = self.close_center()
+                p.setPen(QPen(QColor(255, 255, 255, 230), 1.5))
+                p.setBrush(QColor(20, 20, 24, 200))
+                p.drawEllipse(c, 12, 12)
+                p.setPen(QPen(QColor('#ffffff'), 2.2, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(c + QPointF(-4.5, -4.5), c + QPointF(4.5, 4.5))
+                p.drawLine(c + QPointF(4.5, -4.5), c + QPointF(-4.5, 4.5))
 
 
 class RecordBar(QWidget):
@@ -269,29 +290,53 @@ class RecordBar(QWidget):
         row.setSpacing(8)
 
         self.prep = QWidget(self)
-        prep = QHBoxLayout(self.prep)
-        prep.setContentsMargins(0, 0, 0, 0)
-        prep.setSpacing(8)
+        self.prep_layout = QBoxLayout(QBoxLayout.LeftToRight, self.prep)
+        self.prep_layout.setContentsMargins(0, 0, 0, 0)
+        self.prep_layout.setSpacing(8)
+        self.group_a = QWidget(self.prep)
+        self.group_b = QWidget(self.prep)
+        group_a = QHBoxLayout(self.group_a)
+        group_b = QHBoxLayout(self.group_b)
+        for group in (group_a, group_b):
+            group.setContentsMargins(0, 0, 0, 0)
+            group.setSpacing(8)
+        self.prep_layout.addWidget(self.group_a, 0, Qt.AlignLeft)
+        self.prep_layout.addWidget(self.group_b, 0, Qt.AlignLeft)
+        self.captions = []
+        self.compact_level = None
+        prep = group_a
         title = QLabel('● 錄製模式', self.prep)
         title.setObjectName('recordTitle')
         prep.addWidget(title)
 
-        def caption(text):
+        def caption(text, layout):
             label = QLabel(text, self.prep)
             label.setObjectName('caption')
-            prep.addWidget(label)
+            layout.addWidget(label)
+            self.captions.append(label)
 
-        caption('麥克風')
+        caption('麥克風', group_a)
         self.audio = QComboBox(self.prep)
         self.audio.setMinimumWidth(130)
         self.audio.setMaximumWidth(210)
+        self.audio.setToolTip('麥克風')
         prep.addWidget(self.audio)
-        caption('攝影機')
+        caption('攝影機', group_a)
+        self.camera_on = QToolButton(self.prep)
+        self.camera_on.setText('開')
+        self.camera_on.setCheckable(True)
+        self.camera_on.setObjectName('segment')
+        self.camera_on.setFixedSize(34, 28)
+        self.camera_on.toggled.connect(lambda on: self.camera_on.setText('開' if on else '關'))
+        self.camera_on.setToolTip('開啟／關閉鏡頭子母畫面（關閉就不會錄到自己）')
+        prep.addWidget(self.camera_on)
         self.camera = QComboBox(self.prep)
         self.camera.setMinimumWidth(130)
         self.camera.setMaximumWidth(210)
+        self.camera.setToolTip('攝影機')
         prep.addWidget(self.camera)
-        caption('小窗')
+        prep = group_b
+        caption('小窗', group_b)
         self.sizes = QButtonGroup(self.prep)
         self.size_buttons = {}
         for name in PIP_WIDTHS:
@@ -300,6 +345,7 @@ class RecordBar(QWidget):
             button.setCheckable(True)
             button.setObjectName('segment')
             button.setFixedSize(30, 28)
+            button.setToolTip(f'鏡頭小窗：{name}')
             self.sizes.addButton(button)
             self.size_buttons[name] = button
             prep.addWidget(button)
@@ -310,10 +356,11 @@ class RecordBar(QWidget):
         self.mirror.setFixedHeight(28)
         self.mirror.setToolTip('左右鏡像鏡頭畫面（錄影也會是鏡像）')
         prep.addWidget(self.mirror)
-        caption('解析度')
+        caption('解析度', group_b)
         self.scale = QComboBox(self.prep)
         for percent in (100, 80, 60, 50, 40):
             self.scale.addItem(f'{percent}%', percent)
+        self.scale.setToolTip('輸出解析度')
         prep.addWidget(self.scale)
         self.folder = QToolButton(self.prep)
         self.folder.setIcon(glyph('folder', 16, 16))
@@ -354,6 +401,11 @@ class RecordBar(QWidget):
             QLabel#caption { color: #a9adb6; font-size: 12px; }
             QLabel#recTime { font-family: monospace; font-size: 14px; font-weight: 600; }
             QComboBox { background: #23252c; border: 1px solid #3d3f47; border-radius: 6px; padding: 4px 8px; }
+            QComboBox QAbstractItemView { background: #2a2b30; color: #eceef2; border: 1px solid #3d3f47;
+                selection-background-color: #3b3d45; selection-color: #ffffff; outline: 0; padding: 4px; }
+            QComboBox QAbstractItemView::item { min-height: 26px; padding: 2px 8px; color: #eceef2; }
+            QComboBox QAbstractItemView::item:selected { background: #3b3d45; color: #ffffff; }
+            QComboBoxPrivateContainer { background: #2a2b30; border: 1px solid #3d3f47; }
             QToolButton { background: #23252c; border: 1px solid #3d3f47; border-radius: 6px; padding: 0 8px; }
             QToolButton:hover { background: #2e323c; }
             QToolButton:checked { background: #e4e7ed; color: #17191f; border-color: #e4e7ed; }
@@ -363,19 +415,33 @@ class RecordBar(QWidget):
             QPushButton#startRecord:hover, QPushButton#stopRecord:hover { background: #f0f1f4; }
             QPushButton:disabled, QComboBox:disabled, QToolButton:disabled { color: #6c7280; }
         """)
+        for combo in (self.audio, self.camera, self.scale):
+            # The popup frame ignores the bar's stylesheet unless it paints a styled background.
+            container = combo.view().parentWidget()
+            container.setAttribute(Qt.WA_StyledBackground, True)
+            container.setStyleSheet('background: #2a2b30; border: 1px solid #3d3f47;')
         canvas.installEventFilter(self)
         self.set_state('prep')
         self.hide()
 
     def set_state(self, state, paused=False):
         recording = state == 'recording'
+        live = state == 'live'
         self.prep.setVisible(not recording)
         self.rec.setVisible(recording)
         counting = state == 'countdown'
-        for widget in (self.audio, self.camera, self.mirror, self.scale, self.folder, self.start,
+        for widget in (self.audio, self.camera_on, self.camera, self.mirror, self.scale, self.folder, self.start,
                        *self.size_buttons.values()):
             widget.setEnabled(not counting)
         self.cancel.setText('取消倒數' if counting else '取消')
+        self.cancel.setVisible(not live)
+        self.start.setVisible(not live)
+        if not counting:
+            has_camera = self.camera.currentData() is not None
+            self.camera_on.setEnabled(has_camera)
+            self.camera.setEnabled(has_camera and self.camera_on.isChecked())
+        for widget in (self.audio, self.scale, self.folder):
+            widget.setEnabled(not counting and not live)
         if recording:
             color = PAUSED_AMBER if paused else RECORD_RED
             self.rec_dot.setStyleSheet(f'color: {color.name()};')
@@ -401,7 +467,33 @@ class RecordBar(QWidget):
             self.reposition()
         return False
 
+    def set_compact(self, level):
+        """0 = one row, 1 = two rows, 2 = two rows without captions."""
+        if level == self.compact_level:
+            return
+        self.compact_level = level
+        self.prep_layout.setDirection(QBoxLayout.LeftToRight if level == 0 else QBoxLayout.TopToBottom)
+        for label in self.captions:
+            label.setVisible(level < 2)
+        self.prep_layout.activate()
+        self.layout().activate()
+
+    def fit_width(self):
+        if self.parentWidget() is not self.canvas:
+            return
+        available = self.canvas.width() - 16
+        if not self.prep.isVisible() and self.compact_level is not None:
+            return
+        for level in (0, 1, 2):
+            self.set_compact(level)
+            if self.sizeHint().width() <= available:
+                return
+
     def reposition(self):
+        if self.parentWidget() is not self.canvas:
+            self.adjustSize()
+            return
+        self.fit_width()
         width = min(self.sizeHint().width(), self.canvas.width() - 16)
         self.resize(width, self.sizeHint().height())
         self.move(round((self.canvas.width() - width) / 2), 14)
@@ -412,8 +504,210 @@ class RecordBar(QWidget):
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(QPen(QColor(255, 255, 255, 30), 1))
             p.setBrush(QColor(36, 34, 40, 225))
-            radius = self.height() / 2
+            radius = min(self.height() / 2, 20)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), radius, radius)
+
+
+class RecordBall(QWidget):
+    """Floating recording ball (separate window, so it is not recorded).
+
+    Shows the elapsed time; hovering reveals pause / stop, clicking the time
+    opens the recording settings.
+    """
+    D = 58          # ball diameter
+    PAD = 4
+    BUTTON = 34
+
+    def __init__(self, studio):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                         | Qt.WindowDoesNotAcceptFocus)
+        self.studio = studio
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setWindowTitle('Review Studio Pro 錄影控制')
+        self.paused = False
+        self.expanded = False
+        self.time_text = '00:00'
+        self.press_global = None
+        self.drag_offset = None
+        self.dragging = False
+        self.on_time_clicked = None
+        self.on_moved = None
+        self.pause = QToolButton(self)
+        self.stop = QToolButton(self)
+        for button in (self.pause, self.stop):
+            button.setFixedSize(self.BUTTON, self.BUTTON)
+            button.setIconSize(QSize(16, 16))
+            button.setCursor(Qt.PointingHandCursor)
+            button.setFocusPolicy(Qt.NoFocus)
+        self.stop.setIcon(glyph('stop', 15, 15, RECORD_RED))
+        self.stop.setToolTip('停止錄影（F9）')
+        self.setStyleSheet("""
+            QToolButton { background: transparent; border: none; border-radius: 17px; }
+            QToolButton:hover { background: rgba(255,255,255,0.14); }
+            QToolButton:pressed { background: rgba(255,255,255,0.24); }
+        """)
+        self.collapse_timer = QTimer(self)
+        self.collapse_timer.setSingleShot(True)
+        self.collapse_timer.setInterval(450)
+        self.collapse_timer.timeout.connect(self.collapse_if_idle)
+        self.setToolTip('點擊時長開啟錄製設定，拖曳可移動')
+        self.set_paused(False)
+        self.set_expanded(False)
+
+    # -- state ----------------------------------------------------------
+    def ball_rect(self):
+        return QRectF(self.PAD, self.PAD, self.D, self.D)
+
+    def set_expanded(self, expanded):
+        self.expanded = expanded
+        side = self.D + 2 * self.PAD
+        width = side + (2 * self.BUTTON + 26 if expanded else 0)
+        self.setFixedSize(width, side)
+        top = round((side - self.BUTTON) / 2)
+        self.pause.move(side + 4, top)
+        self.stop.move(side + 8 + self.BUTTON, top)
+        self.pause.setVisible(expanded)
+        self.stop.setVisible(expanded)
+        self.update()
+
+    def collapse_if_idle(self):
+        if not self.underMouse():
+            self.set_expanded(False)
+
+    def set_paused(self, paused):
+        self.paused = paused
+        self.pause.setIcon(glyph('play' if paused else 'pause', 15, 15))
+        tip = '繼續錄影（F10）' if paused else '暫停錄影（F10）'
+        self.pause.setToolTip(tip)
+        self.pause.setAccessibleName(tip)
+        self.update()
+
+    def set_time(self, text):
+        self.time_text = text
+        self.update()
+
+    def show_near_window(self):
+        saved = self.studio.settings.value('record/ball_pos', None)
+        screen = self.studio.screen().availableGeometry()
+        x = y = None
+        if saved:
+            try:
+                x, y = (int(v) for v in str(saved).split(','))
+            except ValueError:
+                x = y = None
+        if x is None:
+            frame = self.studio.frameGeometry()
+            x, y = frame.right() - 200, frame.top() + 56
+        x = min(max(screen.left(), x), screen.right() - self.width())
+        y = min(max(screen.top(), y), screen.bottom() - self.height())
+        self.set_expanded(False)
+        self.move(x, y)
+        self.show()
+        self.raise_()
+
+    # -- mouse ----------------------------------------------------------
+    def enterEvent(self, event):
+        self.collapse_timer.stop()
+        if not self.expanded:
+            self.set_expanded(True)
+
+    def leaveEvent(self, event):
+        self.collapse_timer.start()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.press_global = event.globalPosition().toPoint()
+            self.drag_offset = self.press_global - self.pos()
+            self.dragging = False
+
+    def mouseMoveEvent(self, event):
+        if self.press_global is None:
+            return
+        point = event.globalPosition().toPoint()
+        if not self.dragging and (point - self.press_global).manhattanLength() > 4:
+            self.dragging = True
+        if self.dragging:
+            self.move(point - self.drag_offset)
+            if self.on_moved:
+                self.on_moved()
+
+    def mouseReleaseEvent(self, event):
+        if self.press_global is None:
+            return
+        if self.dragging:
+            self.studio.settings.setValue('record/ball_pos', f'{self.x()},{self.y()}')
+        elif self.ball_rect().contains(event.position()) and self.on_time_clicked:
+            self.on_time_clicked()
+        self.press_global = None
+        self.dragging = False
+
+    def paintEvent(self, event):
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            if self.expanded:
+                pill = QRectF(self.rect()).adjusted(self.PAD + self.D / 2, self.PAD + 3, -2, -self.PAD - 3)
+                p.setPen(QPen(QColor(255, 255, 255, 40), 1))
+                p.setBrush(QColor(28, 29, 34, 240))
+                p.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+            ball = self.ball_rect()
+            gradient = QLinearGradient(ball.topLeft(), ball.bottomRight())
+            if self.paused:
+                gradient.setColorAt(0, QColor('#ffc66b'))
+                gradient.setColorAt(1, QColor('#e8901c'))
+            else:
+                gradient.setColorAt(0, QColor('#ff6a5c'))
+                gradient.setColorAt(1, QColor('#d0261e'))
+            p.setPen(QPen(QColor(255, 255, 255, 235), 2.5))
+            p.setBrush(gradient)
+            p.drawEllipse(ball.adjusted(1.5, 1.5, -1.5, -1.5))
+            font = p.font()
+            font.setBold(True)
+            font.setPixelSize(16 if len(self.time_text) <= 5 else 13)
+            p.setFont(font)
+            p.setPen(QColor('#ffffff'))
+            p.drawText(ball, Qt.AlignCenter, self.time_text)
+
+
+class RecordSettingsPopup(QWidget):
+    """Holds the recording bar in its own window while recording."""
+
+    def __init__(self, studio):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.studio = studio
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle('Review Studio Pro 錄製設定')
+        self.box = QVBoxLayout(self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.hide()
+
+    def open_with(self, bar, anchor):
+        if bar.parentWidget() is not self:
+            bar.setParent(self)
+            self.box.addWidget(bar)
+        bar.set_state('live')
+        bar.set_compact(1)
+        bar.show()
+        self.adjustSize()
+        self.follow(anchor)
+        self.show()
+        self.raise_()
+
+    def follow(self, anchor):
+        screen = self.studio.screen().availableGeometry()
+        x = min(max(screen.left(), anchor.left()), screen.right() - self.width())
+        y = anchor.bottom() + 8
+        if y + self.height() > screen.bottom():
+            y = anchor.top() - self.height() - 8
+        self.move(x, max(screen.top(), y))
+
+    def return_bar(self, bar, canvas):
+        if bar.parentWidget() is self:
+            self.box.removeWidget(bar)
+            bar.setParent(canvas)
+            bar.compact_level = None
+        bar.hide()
+        self.hide()
 
 
 class SavedToast(QWidget):
@@ -481,6 +775,13 @@ class RecordingMode:
         self.pip = CameraPip(self)
         self.record_bar = RecordBar(self.canvas, self)
         self.saved_toast = SavedToast(self)
+        self.record_ball = RecordBall(self)
+        self.record_ball.pause.clicked.connect(self.toggle_record_pause)
+        self.record_ball.stop.clicked.connect(self.toggle_recording)
+        self.record_popup = RecordSettingsPopup(self)
+        self.record_ball.on_time_clicked = self.toggle_record_popup
+        self.record_ball.on_moved = lambda: self.record_popup.isVisible() and self.record_popup.follow(
+            self.record_ball.frameGeometry())
         bar = self.record_bar
         bar.start.clicked.connect(self.toggle_recording)
         bar.cancel.clicked.connect(self.escape_recording)
@@ -488,6 +789,9 @@ class RecordingMode:
         bar.pause.clicked.connect(self.toggle_record_pause)
         bar.folder.clicked.connect(self.choose_record_folder)
         bar.camera.currentIndexChanged.connect(self.camera_choice_changed)
+        bar.camera_on.setChecked(str(self.settings.value('record/camera_on', 'true')).lower() == 'true')
+        bar.camera_on.toggled.connect(self.camera_switch_changed)
+        self.pip.close_requested = lambda: bar.camera_on.setChecked(False)
         bar.mirror.toggled.connect(self.pip.set_mirror)
         bar.sizes.buttonClicked.connect(lambda button: self.pip.set_size_name(button.text()))
         self.pip.size_changed = bar.sync_size
@@ -529,8 +833,7 @@ class RecordingMode:
         bar.audio.blockSignals(False)
         bar.camera.blockSignals(True)
         bar.camera.clear()
-        bar.camera.addItem('不使用攝影機', None)
-        saved = self.settings.value('record/camera', None)
+        saved = self.settings.value('record/camera', None) or None
         chosen = 0
         for device in QMediaDevices.videoInputs():
             bar.camera.addItem(device.description(), device)
@@ -541,13 +844,26 @@ class RecordingMode:
                 chosen = bar.camera.count() - 1
             if saved is None and device.position() == QCameraDevice.FrontFace:
                 chosen = bar.camera.count() - 1
+        if bar.camera.count() == 0:
+            bar.camera.addItem('未偵測到攝影機', None)
         bar.camera.setCurrentIndex(chosen)
         bar.camera.blockSignals(False)
+        has_camera = bar.camera.currentData() is not None
+        bar.camera_on.setEnabled(has_camera)
+        bar.camera.setEnabled(has_camera and bar.camera_on.isChecked())
+
+    def camera_switch_changed(self, on):
+        self.settings.setValue('record/camera_on', 'true' if on else 'false')
+        self.camera_choice_changed()
 
     def camera_choice_changed(self, *_args):
-        device = self.record_bar.camera.currentData()
-        self.settings.setValue('record/camera', device.id().data().hex() if device is not None else '')
-        if device is None or not self.record_mode:
+        bar = self.record_bar
+        device = bar.camera.currentData()
+        if device is not None:
+            self.settings.setValue('record/camera', device.id().data().hex())
+        on = bar.camera_on.isChecked()
+        bar.camera.setEnabled(device is not None and on)
+        if device is None or not on or not self.record_mode:
             self.pip.stop()
             return
         self.with_camera_permission(lambda: self.pip.start(device))
@@ -622,6 +938,12 @@ class RecordingMode:
         else:
             self.enter_record_mode()
 
+    def toggle_record_popup(self):
+        if self.record_popup.isVisible():
+            self.record_popup.return_bar(self.record_bar, self.canvas)
+        else:
+            self.record_popup.open_with(self.record_bar, self.record_ball.frameGeometry())
+
     def update_record_button(self):
         if self.recording_active():
             return
@@ -635,9 +957,22 @@ class RecordingMode:
         if not hasattr(self, 'record_bar'):
             return
         if state != QMediaRecorder.StoppedState:
+            paused = state == QMediaRecorder.PausedState
+            self.record_bar.set_state('live')
+            if self.record_bar.parentWidget() is self.canvas:
+                self.record_bar.hide()
+            self.record_ball.set_paused(paused)
+            if not self.was_recording:
+                self.record_ball.set_time('00:00')
+                self.record_ball.show_near_window()
+                # Only the floating ball controls recording; keep the player bar out of the video.
+                self.transport.suspend(True)
             self.was_recording = True
-            self.record_bar.set_state('recording', state == QMediaRecorder.PausedState)
             return
+        self.record_ball.hide()
+        self.record_popup.return_bar(self.record_bar, self.canvas)
+        if self.was_recording and not getattr(self, 'review_mode', False):
+            self.transport.suspend(False)
         if self.was_recording:
             self.was_recording = False
             if self.record_output is not None:

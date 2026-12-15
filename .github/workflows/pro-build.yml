@@ -101,3 +101,61 @@ jobs:
           name: ReviewStudioPro-${{ matrix.os }}
           path: ReviewStudioPro-*.zip
           if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(sed -n "s/^APP_VERSION = '\(.*\)'.*/\1/p" pro/main.py | tr -d '\r')
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Check whether this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.version.outputs.version }} already released; skipping."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.exists == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release for online update
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release
+          find artifacts -name 'ReviewStudioPro-*.zip' -exec cp {} release/ \;
+          ls -l release
+          test -f release/ReviewStudioPro-windows-x64.zip
+          test -f release/ReviewStudioPro-mac-arm64.zip
+          git log -1 --pretty=%B > notes.txt
+          VERSION="${{ steps.version.outputs.version }}" python3 - <<'PY'
+          import json, os, pathlib
+          folder = pathlib.Path('release')
+          lines = pathlib.Path('notes.txt').read_text(encoding='utf-8').splitlines()
+          notes = '\n'.join(l for l in lines if not l.startswith(('Co-Authored-By', 'Claude-Session'))).strip()
+          pathlib.Path('notes.txt').write_text(notes + '\n', encoding='utf-8')
+          manifest = {
+              'version': os.environ['VERSION'],
+              'notes': notes,
+              'assets': {p.name: p.stat().st_size for p in sorted(folder.glob('*.zip'))},
+          }
+          (folder / 'latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          gh release create "v${{ steps.version.outputs.version }}" release/*.zip release/latest.json \
+            --title "Review Studio Pro v${{ steps.version.outputs.version }}" \
+            --notes-file notes.txt --target "$GITHUB_SHA" --latest

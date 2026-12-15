@@ -229,7 +229,8 @@ class ReviewDock:
         self.work_sizes = self.work_split.sizes()[1]
         self.work_panel.hide()
         self.move_timeline(self.transport.bottom)
-        self.transport.suspend(False)
+        recording = hasattr(self, 'recording_active') and self.recording_active()
+        self.transport.suspend(recording)
         self.canvas.setFocus()
 
     def toggle_review_mode(self):

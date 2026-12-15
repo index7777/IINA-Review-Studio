@@ -12,8 +12,9 @@ from production_tools import ProductionTools
 from transport import TransportOverlay
 from review_dock import ReviewDock
 from recording_mode import RecordingMode
+from updater import Updater
 
-APP_VERSION = '1.2.6'
+APP_VERSION = '1.2.7'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
@@ -218,7 +219,7 @@ class Canvas(QWidget):
     def export(self):
         out=self.image.copy();p=QPainter(out);p.setRenderHint(QPainter.Antialiasing);self.draw(p,QRectF(out.rect()),self.marks);p.end();return out
 
-class Studio(ReviewDock,RecordingMode,ProductionTools,PlayerFeatures,QMainWindow):
+class Studio(ReviewDock,RecordingMode,Updater,ProductionTools,PlayerFeatures,QMainWindow):
     def __init__(self):
         super().__init__();self.setWindowTitle(f'Review Studio Pro v{APP_VERSION} by cheer');self.resize(1100,800)
         self.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
@@ -266,6 +267,8 @@ class Studio(ReviewDock,RecordingMode,ProductionTools,PlayerFeatures,QMainWindow
         self.setup_production_tools()
         self.setup_review_dock()
         self.setup_recording_mode()
+        self.app_version=APP_VERSION
+        self.setup_updater()
         self.setStyleSheet("""
             QWidget { background: #15171c; color: #ecedf1; font-size: 13px; }
             QMenuBar { background: #15171c; color: #dfe2e8; font-size: 14px; padding: 3px 6px; }
@@ -279,6 +282,8 @@ class Studio(ReviewDock,RecordingMode,ProductionTools,PlayerFeatures,QMainWindow
             QMenu::separator { height: 1px; background: #3d3f47; margin: 5px 8px; }
             QMenu::indicator { width: 14px; height: 14px; left: 6px; }
             QMenu::right-arrow { width: 10px; height: 10px; right: 8px; }
+            QComboBox QAbstractItemView { background: #2a2b30; color: #eceef2; border: 1px solid #3d3f47; selection-background-color: #3b3d45; selection-color: #ffffff; outline: 0; padding: 4px; }
+            QComboBoxPrivateContainer { background: #2a2b30; border: 1px solid #3d3f47; }
             QToolTip { background: #2a2b30; color: #ececef; border: 1px solid #3d3f47; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
             QWidget#reviewPanel, QDockWidget { background: #202229; }
             QWidget#reviewPanel { border-radius: 9px; }
@@ -504,6 +509,8 @@ if __name__=='__main__':
         assert not w.canvas.empty_icon.isNull(), 'Review Studio splash icon missing from bundle'
         assert not w.windowIcon().isNull(), 'Review Studio app icon missing from bundle'
         assert w.canvas.empty_logo.isValid(), 'Cheer welcome logo missing from bundle'
+        from PySide6.QtNetwork import QSslSocket
+        assert QSslSocket.supportsSsl(), 'TLS backend missing: online update cannot reach GitHub'
         import subprocess
         from imageio_ffmpeg import get_ffmpeg_exe
         subprocess.run([get_ffmpeg_exe(), '-version'], check=True,

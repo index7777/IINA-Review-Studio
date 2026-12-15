@@ -358,6 +358,32 @@ class StudioTests(unittest.TestCase):
         QTest.mouseRelease(pip,Qt.LeftButton,pos=QPoint(-3000,-3000))
         self.assertGreaterEqual(pip.x(),0);self.assertGreaterEqual(pip.y(),0)
         self.assertTrue(self.window.rect().contains(pip.geometry()))
+        bar=self.window.record_bar
+        bar.camera_on.setChecked(True);pip.show();pip.hovered=True
+        QTest.mousePress(pip,Qt.LeftButton,pos=pip.close_center().toPoint())
+        self.assertFalse(bar.camera_on.isChecked());self.assertFalse(pip.isVisible())
+        self.assertEqual(self.window.settings.value('record/camera_on'),'false')
+        self.assertEqual(bar.camera_on.text(),'關')
+        from PySide6.QtMultimedia import QMediaRecorder
+        self.window.record_state_changed(QMediaRecorder.RecordingState)
+        ball=self.window.record_ball
+        self.assertTrue(ball.isVisible());self.assertTrue(ball.isWindow());self.assertFalse(self.window.record_bar.isVisible())
+        self.assertIsNot(ball.window(),self.window)
+        self.assertFalse(self.window.transport.isVisible())
+        ball.set_time('00:09');self.assertEqual(ball.time_text,'00:09')
+        self.window.toggle_record_popup()
+        popup=self.window.record_popup;bar=self.window.record_bar
+        self.assertTrue(popup.isVisible());self.assertIs(bar.parentWidget(),popup)
+        self.assertFalse(bar.start.isVisible());self.assertFalse(bar.audio.isEnabled())
+        self.window.toggle_record_popup()
+        self.assertFalse(popup.isVisible());self.assertIs(bar.parentWidget(),self.window.canvas)
+        self.window.toggle_record_popup()
+        self.window.record_state_changed(QMediaRecorder.PausedState);self.assertTrue(ball.paused)
+        self.window.record_output=None
+        self.window.record_state_changed(QMediaRecorder.StoppedState);self.assertFalse(ball.isVisible())
+        self.assertFalse(popup.isVisible());self.assertIs(bar.parentWidget(),self.window.canvas)
+        self.assertTrue(self.window.transport.isVisible());self.assertFalse(self.window.record_mode)
+        self.window.toggle_recording();self.assertTrue(bar.isVisible())
         path=self.window.record_output_path()
         self.assertEqual(path.parent,self.root/'錄影')
         self.assertRegex(path.name,r'^ReviewStudioPro_\d{8}_\d{6}\.mp4$')

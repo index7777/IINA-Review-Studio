@@ -423,6 +423,8 @@ class ProductionTools:
         self.record_elapsed.setText(f'{seconds // 60:02}:{seconds % 60:02}')
         if hasattr(self, 'record_bar'):
             self.record_bar.set_time(self.record_elapsed.text())
+        if hasattr(self, 'record_ball'):
+            self.record_ball.set_time(self.record_elapsed.text())
 
     def recording_error(self, message):
         self.recorder.stop()
