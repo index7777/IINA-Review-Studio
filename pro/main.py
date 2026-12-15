@@ -13,7 +13,7 @@ from transport import TransportOverlay
 from review_dock import ReviewDock
 from recording_mode import RecordingMode
 
-APP_VERSION = '1.2.5'
+APP_VERSION = '1.2.6'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 

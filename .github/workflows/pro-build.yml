@@ -37,16 +37,37 @@ jobs:
         run: python -m unittest discover -s pro/tests -v
       - if: runner.os == 'macOS'
         run: |
-          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --name ReviewStudioPro pro/main.py
+          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --osx-bundle-identifier com.cheerdigiart.reviewstudiopro --name ReviewStudioPro pro/main.py
       - if: runner.os == 'Windows'
         run: |
           python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
       - name: Verify and smoke test application bundle
         if: runner.os == 'macOS'
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
         run: |
           /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string 錄影時使用您選擇的音訊輸入裝置。' dist/ReviewStudioPro.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string 錄製模式的鏡頭子母畫面使用您選擇的攝影機。' dist/ReviewStudioPro.app/Contents/Info.plist
-          codesign --force --sign - dist/ReviewStudioPro.app
+          # Stable self-signed identity keeps macOS privacy permissions across updates.
+          IDENTITY=-
+          if [ -n "$MAC_SIGN_P12" ]; then
+            KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+            KEYCHAIN_PASSWORD="$(uuidgen)"
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            echo "$MAC_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+            security import "$RUNNER_TEMP/sign.p12" -k "$KEYCHAIN" -P "$MAC_SIGN_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain pro/signing/review-studio-signing.cer
+            IDENTITY="Review Studio Pro Signing"
+          else
+            echo "::warning::MAC_SIGN_P12 secret not set; using ad-hoc signature (permissions reset each update)."
+          fi
+          codesign --force --deep --sign "$IDENTITY" dist/ReviewStudioPro.app
+          codesign -dvv dist/ReviewStudioPro.app 2>&1 | grep -E "Identifier|Authority|Signature" || true
           lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64
           codesign --verify --deep --strict dist/ReviewStudioPro.app
           QT_QPA_PLATFORM=offscreen dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro --smoke-test
@@ -67,6 +88,8 @@ jobs:
           ditto dist/ReviewStudioPro.app mac-delivery/ReviewStudioPro.app
           cp pro/Open-Mac-Privacy-Security.webloc mac-delivery/
           cp pro/Install-macOS.txt mac-delivery/
+          cp pro/Install-ReviewStudioPro.command mac-delivery/
+          chmod +x mac-delivery/Install-ReviewStudioPro.command
           ditto -c -k mac-delivery ReviewStudioPro-mac-arm64.zip
       - if: runner.os == 'Windows'
         shell: pwsh
