@@ -24,6 +24,9 @@ fi
 echo "正在解除下載隔離標記…"
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || sudo xattr -dr com.apple.quarantine "$DEST"
 
+echo "正在向系統登記可開啟的影片格式…"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$DEST" >/dev/null 2>&1
+
 echo "完成，正在開啟 Review Studio Pro。"
 open "$DEST"
 sleep 2

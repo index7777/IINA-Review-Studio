@@ -49,6 +49,7 @@ jobs:
         run: |
           /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string 錄影時使用您選擇的音訊輸入裝置。' dist/ReviewStudioPro.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string 錄製模式的鏡頭子母畫面使用您選擇的攝影機。' dist/ReviewStudioPro.app/Contents/Info.plist
+          python pro/mac_document_types.py dist/ReviewStudioPro.app/Contents/Info.plist
           # Stable self-signed identity keeps macOS privacy permissions across updates.
           IDENTITY=-
           if [ -n "$MAC_SIGN_P12" ]; then

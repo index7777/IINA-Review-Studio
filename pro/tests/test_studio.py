@@ -427,6 +427,23 @@ class StudioTests(unittest.TestCase):
         self.assertIsNone(request.attribute(QNetworkRequest.RedirectPolicyAttribute))
         self.assertTrue(bytes(request.rawHeader('User-Agent')).startswith(b'ReviewStudioPro/'))
 
+    def test_macos_open_with_file_event(self):
+        from PySide6.QtGui import QFileOpenEvent
+        from main import FileOpenHandler
+        handler=FileOpenHandler();self.app.installEventFilter(handler)
+        try:
+            QApplication.sendEvent(self.app,QFileOpenEvent(str(self.video)))
+            self.assertEqual(handler.pending,[str(self.video)])
+            with patch.object(self.window,'load_source') as load:
+                handler.attach(self.window)
+                load.assert_called_once_with(str(self.video.resolve()))
+                self.assertIn(str(self.video.resolve()),self.window.playlist_paths)
+                load.reset_mock()
+                QApplication.sendEvent(self.app,QFileOpenEvent(str(self.root/'notes.txt')))
+                load.assert_not_called()
+        finally:
+            self.app.removeEventFilter(handler)
+
     def test_mov_playback_and_n_shortcut(self):
         self.window.show()
         self.window.load_source(str(self.video))

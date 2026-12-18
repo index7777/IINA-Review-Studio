@@ -2,7 +2,7 @@ import sys, re, math, uuid
 from pathlib import Path
 import av
 from fractions import Fraction
-from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSettings, QUrl, QObject, QEvent
 from PySide6.QtGui import QFont, QIcon, QPainter, QPainterPath, QPen, QColor, QPixmap, QImage, QShortcut, QKeySequence, QFontMetricsF
 from PySide6.QtWidgets import *
 from PySide6.QtSvg import QSvgRenderer
@@ -14,7 +14,7 @@ from review_dock import ReviewDock
 from recording_mode import RecordingMode
 from updater import Updater
 
-APP_VERSION = '1.2.10'
+APP_VERSION = '1.2.11'
 ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
@@ -510,6 +510,29 @@ class Studio(ReviewDock,RecordingMode,Updater,ProductionTools,PlayerFeatures,QMa
             return
         self.close_player_features()
         self.player.stop();self.player.setSource(QUrl());self.close_decoder();super().closeEvent(event)
+class FileOpenHandler(QObject):
+    """macOS sends 'open this file' (Finder double-click / Open With) as an event,
+    not as a command-line argument. Queue files until the window exists."""
+    def __init__(self):
+        super().__init__();self.window=None;self.pending=[]
+    def eventFilter(self,watched,event):
+        if event.type()==QEvent.FileOpen:
+            path=event.file() or event.url().toLocalFile()
+            if path:self.open_paths([path])
+            return True
+        return False
+    def attach(self,window):
+        self.window=window;paths,self.pending=self.pending,[];self.open_paths(paths)
+    def open_paths(self,paths):
+        if self.window is None:self.pending.extend(paths);return
+        files=[p for p in paths if Path(p).is_dir() or Path(p).suffix.lower() in self.window.video_extensions]
+        if not files:return
+        added=[]
+        for p in files:
+            added+=self.window.add_folder(p,play=False) if Path(p).is_dir() else self.window.add_media([p])
+        if added:self.window.load_source(added[0])
+        self.window.showNormal();self.window.raise_();self.window.activateWindow()
+
 if __name__=='__main__':
     if sys.platform == 'win32':
         from ctypes import windll
@@ -517,8 +540,10 @@ if __name__=='__main__':
         windll.shell32.SetCurrentProcessExplicitAppUserModelID('Cheer.ReviewStudioPro')
     app=QApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ASSETS / 'review-studio-icon.png')))
+    file_opener=FileOpenHandler();app.installEventFilter(file_opener)
     w=Studio()
     w.show()
+    file_opener.attach(w)
     if '--smoke-test' in sys.argv:
         assert not w.canvas.empty_icon.isNull(), 'Review Studio splash icon missing from bundle'
         assert not w.windowIcon().isNull(), 'Review Studio app icon missing from bundle'
