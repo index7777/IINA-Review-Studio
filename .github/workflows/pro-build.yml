@@ -4,6 +4,10 @@ on:
     paths:
       - 'pro/**'
       - '.github/workflows/pro-build.yml'
+  pull_request:
+    paths:
+      - 'pro/**'
+      - '.github/workflows/pro-build.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,22 +16,147 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: [macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install PySide6==6.8.3 pyinstaller==6.12.0 av==14.4.0 numpy==2.2.6
+      - name: Verify Apple Silicon runner
+        if: runner.os == 'macOS'
+        run: python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
+      - name: Verify Windows x64 runner
+        if: runner.os == 'Windows'
+        run: python -c "import struct; assert struct.calcsize('P') == 8"
+      - run: python -m pip install --only-binary=":all:" -r pro/requirements.txt
       - run: python -m py_compile pro/main.py
-      - run: python -m PyInstaller --noconfirm --windowed --collect-all av --name ReviewStudioPro pro/main.py
+      - name: Test MOV decoding and review workflow
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s pro/tests -v
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/ReviewStudioPro.app ReviewStudioPro-mac.zip
+        run: |
+          python -m PyInstaller --noconfirm --windowed --target-architecture arm64 --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.icns --osx-bundle-identifier com.cheerdigiart.reviewstudiopro --name ReviewStudioPro pro/main.py
+      - if: runner.os == 'Windows'
+        run: |
+          python -m PyInstaller --noconfirm --windowed --collect-all av --hidden-import numpy --add-data "pro/assets/cheer.svg:assets" --add-data "pro/assets/review-studio-icon.png:assets" --icon pro/assets/review-studio.ico --name ReviewStudioPro pro/main.py
+      - name: Verify and smoke test application bundle
+        if: runner.os == 'macOS'
+        env:
+          MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
+          MAC_SIGN_PASSWORD: ${{ secrets.MAC_SIGN_PASSWORD }}
+        run: |
+          /usr/libexec/PlistBuddy -c 'Add :NSMicrophoneUsageDescription string 錄影時使用您選擇的音訊輸入裝置。' dist/ReviewStudioPro.app/Contents/Info.plist
+          /usr/libexec/PlistBuddy -c 'Add :NSCameraUsageDescription string 錄製模式的鏡頭子母畫面使用您選擇的攝影機。' dist/ReviewStudioPro.app/Contents/Info.plist
+          python pro/mac_document_types.py dist/ReviewStudioPro.app/Contents/Info.plist
+          # Stable self-signed identity keeps macOS privacy permissions across updates.
+          IDENTITY=-
+          if [ -n "$MAC_SIGN_P12" ]; then
+            KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+            KEYCHAIN_PASSWORD="$(uuidgen)"
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            echo "$MAC_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+            security import "$RUNNER_TEMP/sign.p12" -k "$KEYCHAIN" -P "$MAC_SIGN_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+            sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain pro/signing/review-studio-signing.cer
+            IDENTITY="Review Studio Pro Signing"
+          else
+            echo "::warning::MAC_SIGN_P12 secret not set; using ad-hoc signature (permissions reset each update)."
+          fi
+          codesign --force --deep --sign "$IDENTITY" dist/ReviewStudioPro.app
+          codesign -dvv dist/ReviewStudioPro.app 2>&1 | grep -E "Identifier|Authority|Signature" || true
+          lipo dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro -verify_arch arm64
+          codesign --verify --deep --strict dist/ReviewStudioPro.app
+          QT_QPA_PLATFORM=offscreen dist/ReviewStudioPro.app/Contents/MacOS/ReviewStudioPro --smoke-test
+      - name: Smoke test Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          $studioProcess = Start-Process -FilePath dist/ReviewStudioPro/ReviewStudioPro.exe -ArgumentList '--smoke-test' -WindowStyle Hidden -PassThru
+          if (-not $studioProcess.WaitForExit(60000)) {
+            $studioProcess.Kill()
+            throw 'Windows executable smoke test timed out'
+          }
+          if ($studioProcess.ExitCode -ne 0) { throw "Windows executable failed: $($studioProcess.ExitCode)" }
+      - if: runner.os == 'macOS'
+        run: |
+          mkdir mac-delivery
+          ditto dist/ReviewStudioPro.app mac-delivery/ReviewStudioPro.app
+          cp pro/Open-Mac-Privacy-Security.webloc mac-delivery/
+          cp pro/Install-macOS.txt mac-delivery/
+          cp pro/Install-ReviewStudioPro.command mac-delivery/
+          chmod +x mac-delivery/Install-ReviewStudioPro.command
+          ditto -c -k mac-delivery ReviewStudioPro-mac-arm64.zip
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows.zip
+        run: |
+          Copy-Item -Path pro/Install-Windows.txt -Destination dist/ReviewStudioPro/
+          Compress-Archive -Path dist/ReviewStudioPro -DestinationPath ReviewStudioPro-windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ReviewStudioPro-${{ matrix.os }}
           path: ReviewStudioPro-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(sed -n "s/^APP_VERSION = '\(.*\)'.*/\1/p" pro/main.py | tr -d '\r')
+          test -n "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Check whether this version is already released
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${{ steps.version.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.version.outputs.version }} already released; skipping."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.exists == 'false'
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release for online update
+        if: steps.check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir release
+          find artifacts -name 'ReviewStudioPro-*.zip' -exec cp {} release/ \;
+          ls -l release
+          test -f release/ReviewStudioPro-windows-x64.zip
+          test -f release/ReviewStudioPro-mac-arm64.zip
+          git log -1 --pretty=%B > notes.txt
+          VERSION="${{ steps.version.outputs.version }}" python3 - <<'PY'
+          import json, os, pathlib
+          folder = pathlib.Path('release')
+          lines = pathlib.Path('notes.txt').read_text(encoding='utf-8').splitlines()
+          notes = '\n'.join(l for l in lines if not l.startswith(('Co-Authored-By', 'Claude-Session'))).strip()
+          pathlib.Path('notes.txt').write_text(notes + '\n', encoding='utf-8')
+          manifest = {
+              'version': os.environ['VERSION'],
+              'notes': notes,
+              'assets': {p.name: p.stat().st_size for p in sorted(folder.glob('*.zip'))},
+          }
+          (folder / 'latest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          gh release create "v${{ steps.version.outputs.version }}" release/*.zip release/latest.json \
+            --title "Review Studio Pro v${{ steps.version.outputs.version }}" \
+            --notes-file notes.txt --target "$GITHUB_SHA" --latest
